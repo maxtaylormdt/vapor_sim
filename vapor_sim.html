@@ -245,6 +245,14 @@ input[type=range].filled.orange { background: linear-gradient(to right,
               <input type="range" class="filled" id="fanRpmSl" min="0" max="3600" value="1200" step="100"
                      oninput="fanRPM=+this.value;document.getElementById('fanRpmV').textContent=this.value;updateFanTip();refreshAero();updateSliderFill(this)"/>
             </div>
+            <div class="srow">
+              <div class="srow-top">
+                <label>Air temp (°C)</label>
+                <span class="sval" id="airTempV">20</span>
+              </div>
+              <input type="range" class="filled" id="airTemp" min="-20" max="150" value="20" step="1"
+                     oninput="window.airTempC=+this.value;document.getElementById('airTempV').textContent=this.value;updateSliderFill(this)"/>
+            </div>
             <div class="btn-grid">
               <button class="pbtn" id="fanModeBtn" onclick="toggleFanMode()">FAN OFF</button>
               <button class="pbtn" id="fanDirBtn"  onclick="toggleFanDir()">↺ CCW</button>
@@ -662,6 +670,7 @@ const dischargePos = { x:  1.5, y: 0.0, z: 0.0 };
 let fanMode = false;
 let fanRPM  = 1200;
 let fanCW   = false;
+window.airTempC = 20;  // Air temperature in °C for CFD fluid properties
 let colorMode = 'velocity'; // velocity | pressure | thermal | vorticity
 
 // ── Ambient environment — particles exist in the room and react to the model ──

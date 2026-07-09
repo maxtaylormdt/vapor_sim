@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import subprocess
+import time
 
 import numpy as np
 
@@ -68,6 +69,55 @@ def _run_step(step_name: str, cmd: list, case_dir: str, env: dict, log_name: str
                 f"timed out after {timeout}s\n{_tail(log_path)}"
             )
     if r.returncode != 0:
+        raise RuntimeError(f"{step_name} failed:\n{_tail(log_path)}")
+
+
+def _read_end_time(case_dir: str, default: float = 500.0) -> float:
+    """Read endTime from system/controlDict so solver progress can be scaled."""
+    try:
+        txt = open(os.path.join(case_dir, "system", "controlDict")).read()
+        m = re.search(r"^\s*endTime\s+([\d.eE+\-]+)\s*;", txt, re.M)
+        if m:
+            return float(m.group(1))
+    except Exception:
+        pass
+    return default
+
+
+def _run_solver_streaming(step_name: str, cmd: list, case_dir: str, env: dict,
+                          log_name: str, timeout: int, progress_cb,
+                          p_lo: int, p_hi: int) -> None:
+    """Run a solver, streaming live progress from its 'Time = N' log lines so the
+    progress bar advances during the (long) solve instead of freezing. Scales the
+    latest iteration against endTime into [p_lo, p_hi]. Same failure/timeout
+    semantics as _run_step."""
+    log_path = os.path.join(case_dir, log_name)
+    end_time = _read_end_time(case_dir)
+    with open(log_path, "w") as lf:
+        proc = subprocess.Popen(cmd, cwd=case_dir, env=env,
+                                stdout=lf, stderr=subprocess.STDOUT)
+    deadline = time.monotonic() + timeout
+    while proc.poll() is None:
+        if time.monotonic() > deadline:
+            proc.kill()
+            raise RuntimeError(
+                f"{step_name} failed:\ntimed out after {timeout}s\n{_tail(log_path)}")
+        time.sleep(3.0)
+        if progress_cb:
+            try:
+                content = _tail(log_path, n=20000)
+                for line in reversed(content.splitlines()):
+                    mt = re.match(r"^Time = ([\d.eE+\-]+)", line)
+                    if mt:
+                        t = float(mt.group(1))
+                        frac = min(1.0, t / end_time) if end_time > 0 else 0.0
+                        progress_cb(
+                            f"Solving (simpleFoam MRF) — iteration {int(t)}/{int(end_time)}…",
+                            p_lo + int((p_hi - p_lo) * frac))
+                        break
+            except Exception:
+                pass
+    if proc.returncode != 0:
         raise RuntimeError(f"{step_name} failed:\n{_tail(log_path)}")
 
 
@@ -136,12 +186,13 @@ def run_model_case(case_dir: str, cores: int = None, layers: bool = True,
     _run_step("decomposePar", ["decomposePar", "-case", case_dir, "-force"],
                case_dir, env, "decomposePar_solve.log", MESH_TIMEOUT)
 
-    pct("Running simpleFoam (MRF)…", 65)
-    _run_step("simpleFoam",
+    pct("Solving (simpleFoam MRF)…", 65)
+    _run_solver_streaming("simpleFoam",
                ["mpirun", "--allow-run-as-root", "-np", str(cores),
                 "simpleFoam", "-parallel", "-case", case_dir],
-               case_dir, env, "simpleFoam.log", SOLVE_TIMEOUT)
-    pct("Running simpleFoam (MRF)…", 92)
+               case_dir, env, "simpleFoam.log", SOLVE_TIMEOUT,
+               progress_cb, 65, 92)
+    pct("Solve complete…", 92)
 
     pct("Reconstructing results…", 94)
     _run_step("reconstructPar",

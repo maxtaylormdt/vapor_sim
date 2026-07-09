@@ -101,6 +101,28 @@ def test_controldict_has_forces_and_surfacefieldvalue_functions():
         assert "inlet" in ctrl and "outlet" in ctrl
 
 
+def test_mm_stl_is_autoscaled_to_meters():
+    with tempfile.TemporaryDirectory() as d:
+        stl = os.path.join(d, "big.stl"); write_box_stl(stl, size=300)  # 300 "mm"
+        m = generate_snappy_case(os.path.join(d, "c"), stl, 1200, 20.0, "air")
+        assert m["scale"] == 0.001
+        assert m["R_fan"] < 1.0     # scaled into meters
+
+
+def test_written_stl_is_physically_scaled():
+    """The written constant/triSurface/model.stl must have scaled coordinates,
+    not just the meta dict — snappyHexMesh meshes around the STL's actual
+    coordinates, so a naive copy would produce a physically broken case."""
+    from of_model_cases import read_stl_bbox
+    with tempfile.TemporaryDirectory() as d:
+        stl = os.path.join(d, "big.stl"); write_box_stl(stl, size=300)
+        case = os.path.join(d, "case")
+        generate_snappy_case(case, stl, rpm=1200, temp_c=20.0, fluid="air")
+        written = read_stl_bbox(os.path.join(case, "constant/triSurface/model.stl"))
+        extent = written["max"][0] - written["min"][0]
+        assert abs(extent - 0.3) < 1e-6  # 300mm * 0.001 = 0.3 m, not 300
+
+
 def test_decomposepardict_and_mrf_nonrotating_patches():
     with tempfile.TemporaryDirectory() as d:
         stl = os.path.join(d, "box.stl"); write_box_stl(stl, size=0.1)

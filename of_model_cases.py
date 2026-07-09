@@ -116,6 +116,66 @@ def _read_ascii_stl_bbox(path: str) -> dict:
     return {"min": [xmin, ymin, zmin], "max": [xmax, ymax, zmax]}
 
 
+def _read_ascii_stl_triangles(path: str):
+    """Return a list of (normal, v1, v2, v3) tuples, each a 3-tuple of floats."""
+    tris = []
+    normal = (0.0, 0.0, 0.0)
+    verts = []
+    with open(path, "r", errors="replace") as f:
+        for line in f:
+            s = line.strip()
+            if s.startswith("facet normal"):
+                parts = s.split()
+                normal = (float(parts[2]), float(parts[3]), float(parts[4]))
+                verts = []
+            elif s.startswith("vertex"):
+                parts = s.split()
+                verts.append((float(parts[1]), float(parts[2]), float(parts[3])))
+            elif s.startswith("endfacet"):
+                if len(verts) == 3:
+                    tris.append((normal, verts[0], verts[1], verts[2]))
+    return tris
+
+
+def _read_binary_stl_triangles(path: str):
+    tris = []
+    with open(path, "rb") as f:
+        f.read(80)  # header (ignored)
+        (ntri,) = struct.unpack("<I", f.read(4))
+        for _ in range(ntri):
+            rec = f.read(50)
+            if len(rec) < 50:
+                break
+            vals = struct.unpack("<12fH", rec)
+            normal = (vals[0], vals[1], vals[2])
+            v1 = (vals[3], vals[4], vals[5])
+            v2 = (vals[6], vals[7], vals[8])
+            v3 = (vals[9], vals[10], vals[11])
+            tris.append((normal, v1, v2, v3))
+    return tris
+
+
+def read_stl_triangles(path: str) -> list:
+    """Return all triangles in the STL at `path` as (normal, v1, v2, v3) tuples,
+    each element a 3-tuple of floats. Supports both ASCII and binary STL."""
+    if _is_ascii_stl(path):
+        return _read_ascii_stl_triangles(path)
+    return _read_binary_stl_triangles(path)
+
+
+def write_ascii_stl(path: str, triangles: list, name: str = "model"):
+    """Write `triangles` (list of (normal, v1, v2, v3)) as an ASCII STL."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(f"solid {name}\n")
+        for n, p1, p2, p3 in triangles:
+            f.write(f"  facet normal {n[0]} {n[1]} {n[2]}\n    outer loop\n")
+            for p in (p1, p2, p3):
+                f.write(f"      vertex {p[0]} {p[1]} {p[2]}\n")
+            f.write("    endloop\n  endfacet\n")
+        f.write(f"endsolid {name}\n")
+
+
 def _read_binary_stl_bbox(path: str) -> dict:
     xmin = ymin = zmin = math.inf
     xmax = ymax = zmax = -math.inf
@@ -149,15 +209,37 @@ def generate_snappy_case(
     temp_c: float = 20.0,
     fluid: str = "air",
     layers: bool = True,
+    scale: float | None = None,
 ) -> dict:
     """Generate a complete snappyHexMesh + simpleFoam/MRF case around `stl_path`.
+
+    OpenFOAM works in SI units (meters), but CAD tools frequently export STL
+    files in millimeters. When `scale` is not given explicitly, it is
+    auto-detected from the raw bounding-box diagonal: if the diagonal is
+    implausibly large for a real-world fan (> 10 "units"), the STL is assumed
+    to be in millimeters and scaled by 0.001; otherwise scale is 1.0 (already
+    meters). The scale is applied both to all derived chamber/MRF/topoSet
+    dimensions AND to the STL geometry physically written to
+    `constant/triSurface/model.stl`, since snappyHexMesh meshes around the
+    STL's actual coordinates.
 
     Returns the `meta` dict (also written to `case_dir/meta.json`).
     """
     props = fluid_properties(fluid, temp_c)
     rho, mu, nu = props["rho"], props["mu"], props["nu"]
 
-    bbox = read_stl_bbox(stl_path)
+    raw_bbox = read_stl_bbox(stl_path)
+    rxmin, rymin, rzmin = raw_bbox["min"]
+    rxmax, rymax, rzmax = raw_bbox["max"]
+    diag = math.sqrt((rxmax - rxmin) ** 2 + (rymax - rymin) ** 2 + (rzmax - rzmin) ** 2)
+    scale = scale if scale is not None else (0.001 if diag > 10 else 1.0)
+
+    # Scale the bbox immediately so all downstream math (chamber, MRF,
+    # topoSet, cylinder radius/endpoints) is automatically in meters.
+    bbox = {
+        "min": [c * scale for c in raw_bbox["min"]],
+        "max": [c * scale for c in raw_bbox["max"]],
+    }
     xmin, ymin, zmin = bbox["min"]
     xmax, ymax, zmax = bbox["max"]
 
@@ -189,7 +271,7 @@ def generate_snappy_case(
 
     U_seed = max(0.1, min(5.0, R_fan * abs(omega_rads) * 0.15 + 0.5))
 
-    _write_stl_copy(stl_path, os.path.join(case_dir, "constant", "triSurface", "model.stl"))
+    _write_scaled_stl(stl_path, os.path.join(case_dir, "constant", "triSurface", "model.stl"), scale)
     _write_block_mesh_dict(case_dir, half_xy, z_lo, z_hi, nx, ny, nz)
     _write_surface_feature_extract_dict(case_dir)
 
@@ -220,6 +302,7 @@ def generate_snappy_case(
         "U_seed": U_seed,
         "fluid": fluid,
         "temp_c": temp_c,
+        "scale": scale,
     }
     _w(os.path.join(case_dir, "meta.json"), json.dumps(meta, indent=2))
     return meta
@@ -229,10 +312,17 @@ def generate_snappy_case(
 # Individual file writers
 # ──────────────────────────────────────────────────────────────────────────────
 
-def _write_stl_copy(src_path: str, dst_path: str):
-    os.makedirs(os.path.dirname(dst_path), exist_ok=True)
-    with open(src_path, "rb") as fsrc, open(dst_path, "wb") as fdst:
-        fdst.write(fsrc.read())
+def _write_scaled_stl(src_path: str, dst_path: str, scale: float):
+    """Read all triangles from `src_path` (ascii or binary), multiply every
+    vertex coordinate by `scale`, and write the result as an ASCII STL to
+    `dst_path`. snappyHexMesh meshes around the STL's actual coordinates, so
+    the geometry must be physically scaled — not just the derived metadata."""
+    triangles = read_stl_triangles(src_path)
+    scaled = [
+        (n, tuple(c * scale for c in v1), tuple(c * scale for c in v2), tuple(c * scale for c in v3))
+        for n, v1, v2, v3 in triangles
+    ]
+    write_ascii_stl(dst_path, scaled, name="model")
 
 
 def _write_block_mesh_dict(case_dir, half_xy, z_lo, z_hi, nx, ny, nz):

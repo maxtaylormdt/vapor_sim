@@ -1,0 +1,2132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Vapor Compressor — 3D Flow Visualizer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg:        #0b0e12;
+  --panel:     #131920;
+  --card:      #1a2130;
+  --border:    #1e2a3a;
+  --text:      #e2e8f0;
+  --dim:       #4b5e78;
+  --blue:      #38bdf8;
+  --orange:    #f97316;
+  --green:     #22c55e;
+  --yellow:    #fbbf24;
+  --red:       #ef4444;
+  --font-ui:   'Inter', -apple-system, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--bg); color: var(--text); font-family: var(--font-ui);
+       font-size: 13px; height: 100vh; overflow: hidden; display: flex; flex-direction: column; }
+
+/* ── Header ── */
+.app-header { height: 48px; background: var(--panel); border-bottom: 1px solid var(--border);
+              display: flex; align-items: center; padding: 0 20px; gap: 16px; flex-shrink: 0; }
+.app-header h1 { font-size: 14px; font-weight: 600; letter-spacing: 0.05em; color: var(--text); }
+.status-pill { margin-left: auto; display: flex; align-items: center; gap: 6px;
+               font-size: 11px; color: var(--dim); font-family: var(--font-mono); }
+.status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green);
+              animation: pulse 2s ease-in-out infinite; }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+/* ── 3-col layout ── */
+.layout { display: grid; grid-template-columns: var(--sw, 204px) 1fr 260px;
+          flex: 1; overflow: hidden; transition: grid-template-columns 0.2s ease; }
+.layout.collapsed { --sw: 36px; }
+
+/* ── Sidebar ── */
+.sidebar { background: var(--panel); border-right: 1px solid var(--border);
+           display: flex; flex-direction: column; overflow: hidden; }
+.sidebar-toggle { height: 36px; display: flex; align-items: center; justify-content: center;
+                  border-bottom: 1px solid var(--border); cursor: pointer; color: var(--dim);
+                  font-size: 12px; flex-shrink: 0; user-select: none; }
+.sidebar-toggle:hover { color: var(--text); background: var(--card); }
+.sidebar-body { flex: 1; overflow-y: auto; overflow-x: hidden; }
+.sidebar-body::-webkit-scrollbar { width: 3px; }
+.sidebar-body::-webkit-scrollbar-thumb { background: var(--border); }
+.sidebar-body-inner { display: flex; flex-direction: column; }
+.layout.collapsed .sidebar-body-inner { display: none; }
+
+/* Icon rail */
+.icon-rail { display: none; flex-direction: column; align-items: center; padding: 4px 0; }
+.layout.collapsed .icon-rail { display: flex; }
+.rail-icon { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center;
+             color: var(--dim); font-size: 14px; position: relative; }
+.rail-icon:hover { color: var(--text); }
+.rail-icon[data-tip]:hover::after { content: attr(data-tip); position: absolute; left: 40px; top: 50%;
+  transform: translateY(-50%); background: var(--card); border: 1px solid var(--border);
+  color: var(--text); font-size: 10px; padding: 3px 8px; border-radius: 4px; white-space: nowrap;
+  z-index: 100; pointer-events: none; }
+
+/* ── Accordion ── */
+.acc-section { border-bottom: 1px solid var(--border); }
+.acc-header { display: flex; align-items: center; gap: 8px; padding: 9px 10px;
+              cursor: pointer; user-select: none; border-left: 2px solid var(--border); }
+.acc-header:hover { background: var(--card); }
+.acc-header.open { border-left-color: var(--blue); }
+.acc-chevron { font-size: 9px; color: var(--dim); transition: transform 0.15s; margin-left: auto; }
+.acc-header.open .acc-chevron { transform: rotate(90deg); }
+.acc-title { font-size: 9px; letter-spacing: 0.12em; color: var(--dim); font-weight: 500;
+             text-transform: uppercase; }
+.acc-header.open .acc-title { color: var(--text); }
+.acc-body { overflow: hidden; max-height: 0; transition: max-height 0.2s ease; }
+.acc-body.open { max-height: 600px; }
+.acc-inner { padding: 8px 10px; display: flex; flex-direction: column; gap: 7px; }
+
+/* ── Sliders ── */
+.srow { display: flex; flex-direction: column; gap: 3px; }
+.srow-top { display: flex; justify-content: space-between; align-items: baseline; }
+.srow label { font-size: 9px; letter-spacing: 0.08em; color: var(--dim); text-transform: uppercase; }
+.srow .sval { font-size: 10px; color: var(--blue); font-family: var(--font-mono); }
+.srow .sval.hot { color: var(--orange); }
+input[type=range] { width: 100%; height: 4px; -webkit-appearance: none; appearance: none;
+                    background: var(--border); border-radius: 2px; cursor: pointer; outline: none; }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px;
+  border-radius: 50%; background: var(--panel); border: 2px solid var(--blue); cursor: pointer; }
+input[type=range].orange::-webkit-slider-thumb { border-color: var(--orange); }
+input[type=range].filled { background: linear-gradient(to right,
+  var(--blue) 0%, var(--blue) var(--pct, 33%), var(--border) var(--pct, 33%)); }
+input[type=range].filled.orange { background: linear-gradient(to right,
+  var(--orange) 0%, var(--orange) var(--pct, 33%), var(--border) var(--pct, 33%)); }
+
+/* ── Buttons ── */
+.pbtn { padding: 5px 8px; border-radius: 4px; cursor: pointer; border: 1px solid var(--border);
+        color: var(--dim); background: var(--card); font-size: 10px; font-family: var(--font-ui);
+        width: 100%; text-align: center; transition: border-color 0.1s, color 0.1s; }
+.pbtn:hover { border-color: var(--blue); color: var(--text); }
+.pbtn.active { border-color: var(--blue); color: var(--blue); }
+.btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.model-info { font-size: 9px; color: var(--blue); line-height: 1.5; word-break: break-all;
+              font-family: var(--font-mono); padding: 2px 0; }
+
+/* ── Center canvas ── */
+.main { position: relative; overflow: hidden; background: #08090c; }
+.main canvas { width: 100%!important; height: 100%!important; display: block; }
+.fps { position: absolute; bottom: 10px; right: 12px; font-size: 9px; color: var(--dim);
+       font-family: var(--font-mono); pointer-events: none; }
+
+/* ── P/T overlay badges ── */
+.overlay-badges { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+                  display: flex; gap: 6px; pointer-events: none; }
+.badge { background: rgba(11,14,18,0.88); border: 1px solid var(--border);
+         border-radius: 6px; padding: 6px 12px; text-align: center; min-width: 82px;
+         backdrop-filter: blur(8px); border-top-width: 2px; }
+.badge-val { font-size: 14px; font-weight: 600; letter-spacing: 0.05em;
+             font-family: var(--font-mono); }
+.badge-lbl { font-size: 8px; color: var(--dim); letter-spacing: 0.1em; margin-top: 2px;
+             text-transform: uppercase; }
+.badge-s { border-top-color: var(--blue); }   .badge-s .badge-val { color: var(--blue); }
+.badge-d { border-top-color: var(--orange); } .badge-d .badge-val { color: var(--orange); }
+.badge-c { border-top-color: #a78bfa; }       .badge-c .badge-val { color: #a78bfa; }
+
+/* ── Right panel ── */
+.right { border-left: 1px solid var(--border); background: var(--panel);
+         display: flex; flex-direction: column; overflow: hidden; }
+.rtab-bar { display: flex; border-bottom: 1px solid var(--border); flex-shrink: 0; }
+.rtab { flex: 1; padding: 9px 4px; font-size: 9px; letter-spacing: 0.1em; text-align: center;
+        cursor: pointer; color: var(--dim); border-bottom: 2px solid transparent;
+        text-transform: uppercase; font-weight: 500; transition: color 0.1s; }
+.rtab:hover { color: var(--text); }
+.rtab.active { color: var(--blue); border-bottom-color: var(--blue); }
+.rtab-panel { display: none; flex: 1; overflow-y: auto; flex-direction: column; }
+.rtab-panel.active { display: flex; }
+.rtab-panel::-webkit-scrollbar { width: 3px; }
+.rtab-panel::-webkit-scrollbar-thumb { background: var(--border); }
+.rpanel-body { padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+
+/* ── Instrument rows ── */
+.inst-section { margin-bottom: 2px; }
+.inst-label { font-size: 8px; letter-spacing: 0.12em; color: var(--dim); text-transform: uppercase;
+              margin-bottom: 1px; }
+.inst-row { display: flex; justify-content: space-between; align-items: baseline;
+            padding: 4px 0; border-bottom: 1px solid var(--border); }
+.inst-row:last-child { border-bottom: none; }
+.inst-key { font-size: 9px; color: var(--dim); letter-spacing: 0.05em; }
+.inst-val { font-size: 14px; font-weight: 600; font-family: var(--font-mono); color: var(--blue); }
+.inst-val.hot { color: var(--orange); }
+.inst-val.ok  { color: var(--green); }
+.inst-val.dim { color: var(--dim); }
+.range-bar-wrap { margin: 3px 0 6px; }
+.range-bar { height: 3px; background: var(--border); border-radius: 2px; overflow: hidden; }
+.range-fill { height: 100%; border-radius: 2px; background: var(--blue); transition: width 0.3s; }
+.range-fill.hot { background: var(--orange); }
+
+/* ── Port sub-sections in PORTS tab ── */
+.port-sub { border-left: 2px solid var(--border); padding-left: 8px; margin-bottom: 6px; }
+.port-sub.suction   { border-left-color: var(--blue); }
+.port-sub.discharge { border-left-color: var(--orange); }
+.port-sub-label { font-size: 8px; letter-spacing: 0.14em; text-transform: uppercase;
+                  font-weight: 600; margin-bottom: 6px; }
+.port-sub.suction  .port-sub-label { color: var(--blue); }
+.port-sub.discharge .port-sub-label { color: var(--orange); }
+
+/* ── Model selection ── */
+.sel-badge { display:flex; align-items:center; gap:6px; margin-top:8px; padding:5px 8px;
+             background:rgba(56,189,248,0.07); border:1px solid rgba(56,189,248,0.22);
+             border-radius:4px; font-size:10px; color:var(--blue); font-weight:600;
+             letter-spacing:0.06em; }
+.sel-hint  { font-size:9px; color:var(--dim); text-align:center; margin-top:6px;
+             font-family:var(--font-mono); }
+.cm-bar    { height:5px; border-radius:3px; margin-top:5px;
+             background:linear-gradient(to right,#0000ff,#00ffff,#00ff00,#ffff00,#ff0000); }
+.cm-labels { display:flex; justify-content:space-between; font-size:8px;
+             color:var(--dim); margin-top:2px; font-family:var(--font-mono); }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+</head>
+<body>
+
+<header class="app-header">
+  <h1>VAPOR COMPRESSOR</h1>
+  <span class="status-pill">
+    <span class="status-dot"></span>
+    <span>RUNNING</span>
+  </span>
+</header>
+
+<div class="layout" id="layout">
+
+<!-- ══ SIDEBAR ═══════════════════════════════════════════════════════════════ -->
+<div class="sidebar">
+  <div class="sidebar-toggle" id="sidebarToggle" onclick="toggleSidebar()">«</div>
+  <div class="icon-rail">
+    <div class="rail-icon" data-tip="3D MODEL">▣</div>
+    <div class="rail-icon" data-tip="SPIN &amp; FLOW">↻</div>
+    <div class="rail-icon" data-tip="CONDITIONS">◈</div>
+    <div class="rail-icon" data-tip="PARTICLES">✦</div>
+  </div>
+  <div class="sidebar-body">
+    <div class="sidebar-body-inner">
+
+      <!-- 3D MODEL -->
+      <div class="acc-section">
+        <div class="acc-header open" onclick="toggleAcc(this)">
+          <span class="acc-title">3D Model</span>
+          <span class="acc-chevron">▶</span>
+        </div>
+        <div class="acc-body open">
+          <div class="acc-inner">
+            <input type="file" id="modelFile" accept=".obj,.stl" style="display:none"
+                   onchange="importModel(this.files[0])">
+            <button class="pbtn" style="text-align:left" onclick="document.getElementById('modelFile').click()">
+              📁 Import .OBJ / .STL
+            </button>
+            <div id="modelInfoRow" style="display:none">
+              <div id="modelInfo" class="model-info">—</div>
+              <div class="btn-grid" style="margin-top:5px">
+                <button class="pbtn" id="mWireBtn" onclick="toggleModelWire()">WIRE</button>
+                <button class="pbtn" onclick="clearModel()">CLEAR</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SPIN & FLOW -->
+      <div class="acc-section">
+        <div class="acc-header open" onclick="toggleAcc(this)">
+          <span class="acc-title">Spin &amp; Flow</span>
+          <span class="acc-chevron">▶</span>
+        </div>
+        <div class="acc-body open">
+          <div class="acc-inner">
+            <div class="srow">
+              <div class="srow-top">
+                <label>RPM</label>
+                <span class="sval" id="fanRpmV">1200</span>
+              </div>
+              <input type="range" class="filled" id="fanRpmSl" min="0" max="3600" value="1200" step="100"
+                     oninput="fanRPM=+this.value;document.getElementById('fanRpmV').textContent=this.value;updateFanTip();refreshAero();updateSliderFill(this)"/>
+            </div>
+            <div class="btn-grid">
+              <button class="pbtn" id="fanModeBtn" onclick="toggleFanMode()">FAN OFF</button>
+              <button class="pbtn" id="fanDirBtn"  onclick="toggleFanDir()">↺ CCW</button>
+            </div>
+            <div id="fanTipLbl" style="font-size:9px;color:var(--dim);text-align:right;font-family:var(--font-mono)">tip: -- m/s</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- CONDITIONS -->
+      <div class="acc-section">
+        <div class="acc-header open" onclick="toggleAcc(this)">
+          <span class="acc-title">Conditions</span>
+          <span class="acc-chevron">▶</span>
+        </div>
+        <div class="acc-body open">
+          <div class="acc-inner">
+            <div class="srow">
+              <div class="srow-top"><label>Suction P (kPa)</label><span class="sval" id="sPV">300</span></div>
+              <input type="range" class="filled" id="sPSl" min="50" max="1000" value="300" step="10"
+                     oninput="suctionP=+this.value;document.getElementById('sPV').textContent=this.value;refreshReadouts();updateSliderFill(this)"/>
+            </div>
+            <div class="srow">
+              <div class="srow-top"><label>Discharge P (kPa)</label><span class="sval hot" id="dPV">1800</span></div>
+              <input type="range" class="filled orange" id="dPSl" min="200" max="4000" value="1800" step="50"
+                     oninput="dischargeP=+this.value;document.getElementById('dPV').textContent=this.value;refreshReadouts();updateSliderFill(this)"/>
+            </div>
+            <div class="srow">
+              <div class="srow-top"><label>Suction T (°C)</label><span class="sval" id="sTV">5</span></div>
+              <input type="range" class="filled" id="sTSl" min="-30" max="60" value="5" step="1"
+                     oninput="suctionT=+this.value;document.getElementById('sTV').textContent=this.value;refreshReadouts();updateSliderFill(this)"/>
+            </div>
+            <div class="srow">
+              <div class="srow-top"><label>Discharge T (°C)</label><span class="sval hot" id="dTV">80</span></div>
+              <input type="range" class="filled orange" id="dTSl" min="20" max="160" value="80" step="1"
+                     oninput="dischargeT=+this.value;document.getElementById('dTV').textContent=this.value;refreshReadouts();updateSliderFill(this)"/>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PARTICLES -->
+      <div class="acc-section">
+        <div class="acc-header" onclick="toggleAcc(this)">
+          <span class="acc-title">Particles</span>
+          <span class="acc-chevron">▶</span>
+        </div>
+        <div class="acc-body">
+          <div class="acc-inner">
+            <div class="srow">
+              <div class="srow-top"><label>Count</label><span class="sval" id="partCountV">3000</span></div>
+              <input type="range" class="filled" id="partCountSl" min="500" max="6000" value="3000" step="500"
+                     oninput="setParticleCount(+this.value);document.getElementById('partCountV').textContent=this.value;updateSliderFill(this)"/>
+            </div>
+            <div class="srow">
+              <div class="srow-top"><label>Size</label><span class="sval">14</span></div>
+              <input type="range" class="filled" id="partSzSl" min="5" max="30" value="14" step="1"
+                     oninput="if(threeCtx)threeCtx.parts3.material.size=+this.value/1000;updateSliderFill(this)"/>
+            </div>
+            <div class="srow">
+              <div class="srow-top"><label>Pressure (atm)</label><span class="sval" id="presV">1.00</span></div>
+              <input type="range" class="filled" id="presSl" min="20" max="300" value="100" step="5"
+                     oninput="ambientPressure=+this.value/100;document.getElementById('presV').textContent=ambientPressure.toFixed(2);refreshAero();updateSliderFill(this)"/>
+            </div>
+            <div class="srow">
+              <div class="srow-top"><label>Heat (°C)</label><span class="sval hot" id="heatV">70</span></div>
+              <input type="range" class="filled orange" id="heatSl" min="0" max="100" value="35" step="1"
+                     oninput="ambientHeat=+this.value/100;document.getElementById('heatV').textContent=(ambientHeat*200).toFixed(0);refreshAero();updateSliderFill(this)"/>
+            </div>
+            <div class="srow">
+              <div class="srow-top"><label>Wind (m/s)</label><span class="sval" id="windV">8.0</span></div>
+              <input type="range" class="filled" id="windSl" min="0" max="30" value="8" step="0.5"
+                     oninput="windMps=+this.value;windSpeed=windMps*VIZ_WIND;document.getElementById('windV').textContent=windMps.toFixed(1);refreshAero();updateSliderFill(this)"/>
+            </div>
+            <div class="srow">
+              <div class="srow-top"><label>Model size (m)</label><span class="sval" id="mSizeV">0.30</span></div>
+              <input type="range" class="filled" id="mSizeSl" min="0.02" max="2" value="0.30" step="0.02"
+                     oninput="modelSizeM=+this.value;document.getElementById('mSizeV').textContent=modelSizeM.toFixed(2);refreshAero();updateSliderFill(this)"/>
+            </div>
+            <div class="srow">
+              <div class="srow-top"><label>Flow axis</label></div>
+              <select id="windAxisSel" onchange="windAxis=this.value;refreshAero()"
+                      style="width:100%;background:#0e1626;color:#cfe0f5;border:1px solid #23324a;border-radius:6px;padding:5px 8px;font-size:12px">
+                <option value="x" selected>X — horizontal</option>
+                <option value="y">Y — vertical</option>
+                <option value="z">Z — depth</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- sidebar-body-inner -->
+  </div><!-- sidebar-body -->
+</div><!-- sidebar -->
+
+<!-- ══ CENTER: 3D VIEW ═══════════════════════════════════════════════════════ -->
+<div class="main" id="view3d">
+  <span class="fps" id="fpsB">-- FPS</span>
+
+  <div class="overlay-badges">
+    <div class="badge badge-s">
+      <div class="badge-val" id="bSP">—</div>
+      <div class="badge-lbl">Suction P (kPa)</div>
+    </div>
+    <div class="badge badge-s">
+      <div class="badge-val" id="bST">—</div>
+      <div class="badge-lbl">Suction T (°C)</div>
+    </div>
+    <div class="badge badge-c">
+      <div class="badge-val" id="bCR">—</div>
+      <div class="badge-lbl">Comp Ratio</div>
+    </div>
+    <div class="badge badge-d">
+      <div class="badge-val" id="bDP">—</div>
+      <div class="badge-lbl">Discharge P (kPa)</div>
+    </div>
+    <div class="badge badge-d">
+      <div class="badge-val" id="bDT">—</div>
+      <div class="badge-lbl">Discharge T (°C)</div>
+    </div>
+  </div>
+</div>
+
+<!-- ══ RIGHT PANEL ════════════════════════════════════════════════════════════ -->
+<div class="right">
+  <div class="rtab-bar">
+    <div class="rtab active" onclick="showRTab('readouts',this)">READOUTS</div>
+    <div class="rtab" onclick="showRTab('ports',this)">PORTS</div>
+    <div class="rtab" onclick="showRTab('model',this)">MODEL</div>
+  </div>
+
+  <!-- READOUTS tab -->
+  <div class="rtab-panel active" id="rtab-readouts">
+    <div class="rpanel-body">
+      <div class="inst-section">
+        <div class="inst-label" style="color:var(--blue)">Suction</div>
+        <div class="inst-row"><span class="inst-key">Pressure</span><span class="inst-val" id="rSP">— kPa</span></div>
+        <div class="range-bar-wrap"><div class="range-bar"><div class="range-fill" id="rSP-bar" style="width:26%"></div></div></div>
+        <div class="inst-row"><span class="inst-key">Temperature</span><span class="inst-val" id="rST">— °C</span></div>
+        <div class="inst-row"><span class="inst-key">State</span><span class="inst-val ok" id="rSState">—</span></div>
+      </div>
+      <div class="inst-section" style="margin-top:8px">
+        <div class="inst-label" style="color:var(--orange)">Discharge</div>
+        <div class="inst-row"><span class="inst-key">Pressure</span><span class="inst-val hot" id="rDP">— kPa</span></div>
+        <div class="range-bar-wrap"><div class="range-bar"><div class="range-fill hot" id="rDP-bar" style="width:42%"></div></div></div>
+        <div class="inst-row"><span class="inst-key">Temperature</span><span class="inst-val hot" id="rDT">— °C</span></div>
+        <div class="inst-row"><span class="inst-key">State</span><span class="inst-val" id="rDState">—</span></div>
+      </div>
+      <div class="inst-section" style="margin-top:8px">
+        <div class="inst-label">Compression</div>
+        <div class="inst-row"><span class="inst-key">Ratio</span><span class="inst-val ok" id="rCR">—</span></div>
+        <div class="inst-row"><span class="inst-key">ΔP Rise</span><span class="inst-val" id="rDPDelta">—</span></div>
+        <div class="inst-row"><span class="inst-key">ΔT Rise</span><span class="inst-val hot" id="rDTDelta">—</span></div>
+        <div class="inst-row"><span class="inst-key">Work Index</span><span class="inst-val dim" id="rWork">—</span></div>
+      </div>
+      <div class="inst-section" style="margin-top:8px">
+        <div class="inst-label">Thermodynamics</div>
+        <div class="inst-row"><span class="inst-key">Expected T₂ (is.)</span><span class="inst-val" id="rTis">— °C</span></div>
+        <div class="inst-row"><span class="inst-key">η Isentropic</span><span class="inst-val ok" id="rEta">—</span></div>
+        <div class="inst-row"><span class="inst-key">Est. Power</span><span class="inst-val dim" id="rPow">— kW</span></div>
+      </div>
+      <div class="inst-section" style="margin-top:8px">
+        <div class="inst-label">Flow</div>
+        <div class="inst-row"><span class="inst-key">Near object</span><span class="inst-val" id="rPS">—</span></div>
+        <div class="inst-row"><span class="inst-key">Wind</span><span class="inst-val hot" id="rPD">— m/s</span></div>
+        <div class="inst-row"><span class="inst-key">Avg Speed</span><span class="inst-val" id="rPV">— m/s</span></div>
+        <div class="inst-row"><span class="inst-key">Fan Tip</span><span class="inst-val" id="rTS">— m/s</span></div>
+      </div>
+      <div class="inst-section" style="margin-top:8px">
+        <div class="inst-label">Aerodynamics <span style="color:var(--dim);font-weight:400">· exact</span></div>
+        <div class="inst-row"><span class="inst-key">Air density ρ</span><span class="inst-val" id="aRho">— kg/m³</span></div>
+        <div class="inst-row"><span class="inst-key">Viscosity µ</span><span class="inst-val dim" id="aMu">— Pa·s</span></div>
+        <div class="inst-row"><span class="inst-key">Free-stream V∞</span><span class="inst-val" id="aVinf">— m/s</span></div>
+        <div class="inst-row"><span class="inst-key">Tip speed</span><span class="inst-val hot" id="aVtip">—</span></div>
+        <div class="inst-row"><span class="inst-key">Reynolds (L)</span><span class="inst-val" id="aRe">—</span></div>
+        <div class="inst-row"><span class="inst-key">Dynamic press. q</span><span class="inst-val" id="aQ">— Pa</span></div>
+        <div class="inst-row"><span class="inst-key">Stagnation ΔP</span><span class="inst-val hot" id="aStag">— Pa</span></div>
+        <div class="inst-row"><span class="inst-key">Tip ΔP</span><span class="inst-val hot" id="aTip">—</span></div>
+        <div class="inst-row"><span class="inst-key">Wall shear τw</span><span class="inst-val" id="aTau">—</span></div>
+        <div class="inst-row"><span class="inst-key">Drag (total)</span><span class="inst-val" id="aDrag">—</span></div>
+        <div class="inst-row"><span class="inst-key">Peak surface load</span><span class="inst-val hot" id="aPeak">— Pa</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- PORTS tab -->
+  <div class="rtab-panel" id="rtab-ports">
+    <div class="rpanel-body">
+      <div style="font-size:11px;color:#7f93ad;line-height:1.55;padding:2px 2px 10px">
+        Intake/discharge ports are retired — particles now fill the room and react
+        to the imported model. Use <b>Particles → Pressure / Heat / Wind</b>, and spin
+        the object from the <b>Model</b> tab.
+      </div>
+      <div class="port-sub suction" style="display:none">
+        <div class="port-sub-label">Suction Port</div>
+        <div class="srow">
+          <div class="srow-top"><label>Position X</label><span class="sval" id="suctXV">-1.5</span></div>
+          <input type="range" class="filled" id="suctXSl" min="-20" max="20" value="-15" step="1"
+                 oninput="updatePorts();document.getElementById('suctXV').textContent=(+this.value/10).toFixed(1);updateSliderFill(this)"/>
+        </div>
+        <div class="srow">
+          <div class="srow-top"><label>Position Y</label><span class="sval" id="suctYV">0.0</span></div>
+          <input type="range" class="filled" id="suctYSl" min="-16" max="16" value="0" step="1"
+                 oninput="updatePorts();document.getElementById('suctYV').textContent=(+this.value/10).toFixed(1);updateSliderFill(this)"/>
+        </div>
+        <div class="srow">
+          <div class="srow-top"><label>Pull Strength</label><span class="sval" id="suctStrV">0.8</span></div>
+          <input type="range" class="filled" id="suctStrSl" min="1" max="30" value="8" step="1"
+                 oninput="suctionStrength=+this.value*0.000085;document.getElementById('suctStrV').textContent=(+this.value/10).toFixed(1);updateSliderFill(this)"/>
+        </div>
+      </div>
+      <div class="port-sub discharge" style="margin-top:6px;display:none">
+        <div class="port-sub-label">Discharge Port</div>
+        <div class="srow">
+          <div class="srow-top"><label>Position X</label><span class="sval hot" id="dischXV">1.5</span></div>
+          <input type="range" class="filled orange" id="dischXSl" min="-20" max="20" value="15" step="1"
+                 oninput="updatePorts();document.getElementById('dischXV').textContent=(+this.value/10).toFixed(1);updateSliderFill(this)"/>
+        </div>
+        <div class="srow">
+          <div class="srow-top"><label>Position Y</label><span class="sval hot" id="dischYV">0.0</span></div>
+          <input type="range" class="filled orange" id="dischYSl" min="-16" max="16" value="0" step="1"
+                 oninput="updatePorts();document.getElementById('dischYV').textContent=(+this.value/10).toFixed(1);updateSliderFill(this)"/>
+        </div>
+        <div class="srow">
+          <div class="srow-top"><label>Push Strength</label><span class="sval hot" id="dischStrV">1.0</span></div>
+          <input type="range" class="filled orange" id="dischStrSl" min="1" max="30" value="10" step="1"
+                 oninput="dischargeStrength=+this.value*0.000085;document.getElementById('dischStrV').textContent=(+this.value/10).toFixed(1);updateSliderFill(this)"/>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODEL tab -->
+  <div class="rtab-panel" id="rtab-model">
+    <div class="rpanel-body">
+      <div class="inst-row"><span class="inst-key">Triangles</span><span class="inst-val" id="rMT">—</span></div>
+      <div class="inst-row"><span class="inst-key">Loaded</span><span class="inst-val dim" id="rML">none</span></div>
+      <div style="margin-top:8px;display:flex;flex-direction:column;gap:4px">
+        <button class="pbtn" style="text-align:left" onclick="document.getElementById('modelFile').click()">📁 Import .OBJ / .STL</button>
+        <div id="modelInfoRowR" style="display:none">
+          <div class="btn-grid" style="margin-top:4px">
+            <button class="pbtn" id="mWireBtnR" onclick="toggleModelWire()">WIRE</button>
+            <button class="pbtn" onclick="clearModel()">CLEAR</button>
+          </div>
+          <!-- Click-to-select hint -->
+          <div class="sel-hint" id="modelSelectHint">↖ click model in 3D view to select</div>
+
+          <!-- Selected impeller controls (hidden until click) -->
+          <div id="modelSelBadge" style="display:none">
+            <div class="sel-badge">◉ SELECTED — IMPELLER</div>
+            <div class="srow" style="margin-top:8px">
+              <div class="srow-top"><label>Impeller RPM</label><span class="sval" id="mRpmV">0</span></div>
+              <input type="range" class="filled" id="mRpmSl" min="0" max="3600" value="1200" step="100"
+                     oninput="fanRPM=+this.value;syncRpmDisplays();updateFanTip();refreshAero();updateSliderFill(this)"/>
+            </div>
+            <div class="btn-grid" style="margin-top:5px">
+              <button class="pbtn" id="mFanBtn" onclick="toggleFanModeFromModel()">▶ START</button>
+              <button class="pbtn" id="mDirBtnM" onclick="toggleFanDir();updateModelDirBtn()">↺ CCW</button>
+            </div>
+            <div style="font-size:9px;color:var(--dim);text-align:right;margin-top:3px;font-family:var(--font-mono)" id="mTipLbl">tip: 0.0 m/s</div>
+            <!-- Impeller performance -->
+            <div class="inst-section" style="margin-top:10px">
+              <div class="inst-label">Impeller Performance</div>
+              <div class="inst-row"><span class="inst-key">Tip Speed</span><span class="inst-val" id="mTipSpd">— m/s</span></div>
+              <div class="inst-row"><span class="inst-key">Tip Mach</span><span class="inst-val dim" id="mMach">—</span></div>
+              <div class="inst-row"><span class="inst-key">ΔT Isentropic</span><span class="inst-val" id="mDTis">— °C</span></div>
+              <div class="inst-row"><span class="inst-key">η Isentropic</span><span class="inst-val ok" id="mEta">—</span></div>
+              <div class="inst-row"><span class="inst-key">Head (est.)</span><span class="inst-val dim" id="mHead">— m</span></div>
+              <div class="inst-row"><span class="inst-key">Power (est.)</span><span class="inst-val" id="mPow">— kW</span></div>
+            </div>
+          </div>
+
+          <!-- Flow colormap mode -->
+          <div class="inst-section" id="colorModePanel" style="margin-top:10px;display:none">
+            <div class="inst-label">Flow Colormap</div>
+            <div class="btn-grid">
+              <button class="pbtn active" id="cmVel" onclick="setColorMode('velocity')">VELOCITY</button>
+              <button class="pbtn" id="cmPres" onclick="setColorMode('pressure')">PRESSURE</button>
+            </div>
+            <div class="btn-grid" style="margin-top:4px">
+              <button class="pbtn" id="cmTherm" onclick="setColorMode('thermal')">THERMAL</button>
+              <button class="pbtn" id="cmVort" onclick="setColorMode('vorticity')">VORTICITY</button>
+            </div>
+            <div class="cm-bar"></div>
+            <div class="cm-labels">
+              <span id="cmMinLbl">0</span><span id="cmMidLbl">m/s</span><span id="cmMaxLbl">MAX</span>
+            </div>
+          </div>
+
+          <!-- CFD Analysis panel (visible when model loaded) -->
+          <div id="cfdPanel" style="display:none;margin-top:12px">
+            <div style="height:1px;background:var(--border);margin-bottom:10px"></div>
+            <div class="inst-label" style="color:var(--blue)">CFD Analysis</div>
+
+            <!-- Fluid selector -->
+            <div class="srow" style="margin-top:6px">
+              <div class="srow-top"><label>Working Fluid</label></div>
+              <select id="cfdFluid" style="width:100%;background:var(--card);border:1px solid var(--border);
+                      color:var(--text);font-size:11px;padding:4px 6px;border-radius:3px;margin-top:4px">
+                <option value="air">Air (20 °C, 1 atm)</option>
+                <option value="r134a_vap">R-134a Vapour (5 °C, 300 kPa)</option>
+                <option value="r410a_vap">R-410A Vapour (5 °C, 800 kPa)</option>
+              </select>
+            </div>
+
+            <!-- Action buttons -->
+            <div class="btn-grid" style="margin-top:6px">
+              <button class="pbtn" id="btnEstimate" onclick="runEulerEstimate()">⚡ ESTIMATE</button>
+              <button class="pbtn" id="btnCFD" onclick="runCFD()">▶ RUN CFD</button>
+            </div>
+            <div style="font-size:8px;color:var(--dim);margin-top:3px;line-height:1.4">
+              ESTIMATE = instant Euler turbomachinery. RUN CFD = MRFSimpleFoam (~90 s).
+            </div>
+
+            <!-- Progress bar (hidden until CFD runs) -->
+            <div id="cfdProgress" style="display:none;margin-top:6px">
+              <div style="display:flex;justify-content:space-between;font-size:9px;color:var(--dim);margin-bottom:3px">
+                <span id="cfdStage">—</span>
+                <span id="cfdPct">0%</span>
+              </div>
+              <div style="height:3px;background:var(--border);border-radius:2px;overflow:hidden">
+                <div id="cfdBar" style="height:100%;width:0%;background:var(--blue);border-radius:2px;transition:width 0.4s"></div>
+              </div>
+            </div>
+
+            <!-- Results -->
+            <div id="cfdResults" style="display:none;margin-top:8px">
+              <div class="inst-section">
+                <div class="inst-label" id="cfdResultSrc">Results</div>
+                <div class="inst-row">
+                  <span class="inst-key">ΔP (Fan Rise)</span>
+                  <span class="inst-val" id="cfdDP">—</span>
+                </div>
+                <div class="inst-row">
+                  <span class="inst-key">Q (Vol. Flow)</span>
+                  <span class="inst-val ok" id="cfdQ">—</span>
+                </div>
+                <div class="inst-row">
+                  <span class="inst-key">Tip Speed</span>
+                  <span class="inst-val" id="cfdUtip">—</span>
+                </div>
+                <div class="inst-row">
+                  <span class="inst-key">Tip Mach</span>
+                  <span class="inst-val dim" id="cfdMa">—</span>
+                </div>
+                <div class="inst-row">
+                  <span class="inst-key">P Shaft (est.)</span>
+                  <span class="inst-val hot" id="cfdPow">—</span>
+                </div>
+                <div class="inst-row">
+                  <span class="inst-key">η Total</span>
+                  <span class="inst-val ok" id="cfdEta">—</span>
+                </div>
+                <div class="inst-row">
+                  <span class="inst-key">TI @ Tip</span>
+                  <span class="inst-val hot" id="cfdTI">—</span>
+                </div>
+                <div class="inst-row">
+                  <span class="inst-key">ΔT Isentropic</span>
+                  <span class="inst-val" id="cfdDT">—</span>
+                </div>
+              </div>
+
+              <!-- Fan curve SVG chart -->
+              <div style="margin-top:8px">
+                <div class="inst-label">Fan Curve (ΔP vs Q)</div>
+                <svg id="fanCurveSvg" width="100%" height="80" viewBox="0 0 230 80"
+                     style="margin-top:4px;background:var(--card);border-radius:3px;border:1px solid var(--border)">
+                  <text x="5" y="12" font-size="7" fill="#4b5e78">ΔP</text>
+                  <text x="200" y="76" font-size="7" fill="#4b5e78">Q</text>
+                  <polyline id="fanCurveLine" points="" stroke="#38bdf8" stroke-width="1.5" fill="none"/>
+                  <polyline id="sysCurveLine" points="" stroke="#f97316" stroke-width="1" fill="none" stroke-dasharray="3,2"/>
+                  <!-- Design point -->
+                  <circle id="fanDesignPt" cx="0" cy="0" r="0" fill="#22c55e"/>
+                </svg>
+                <div style="font-size:8px;color:var(--dim);margin-top:2px">
+                  <span style="color:var(--blue)">— fan</span>
+                  <span style="color:var(--orange);margin-left:8px">-- system</span>
+                  <span style="color:var(--green);margin-left:8px">● design pt</span>
+                </div>
+              </div>
+
+              <!-- Apply turbulence colormap to model -->
+              <button class="pbtn" id="btnApplyTurb" style="margin-top:6px;border-color:var(--orange);color:var(--orange)"
+                      onclick="applyTurbulenceToModel()">
+                MAP TURBULENCE → MODEL
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div><!-- right -->
+
+</div><!-- .layout -->
+
+<script>
+'use strict';
+// ─────────────────────────────────────────────────────────────────────────────
+// STATE
+// ─────────────────────────────────────────────────────────────────────────────
+let suctionP     = 300;    // kPa
+let dischargeP   = 1800;   // kPa
+let suctionT     = 5;      // °C
+let dischargeT   = 80;     // °C
+let suctionStrength   = 0.00068;
+let dischargeStrength = 0.00085;
+
+const suctionPos   = { x: -1.5, y: 0.0, z: 0.0 };
+const dischargePos = { x:  1.5, y: 0.0, z: 0.0 };
+
+let fanMode = false;
+let fanRPM  = 1200;
+let fanCW   = false;
+let colorMode = 'velocity'; // velocity | pressure | thermal | vorticity
+
+// ── Ambient environment — particles exist in the room and react to the model ──
+let ambientPressure = 1.0;   // relative (0.2–3.0): agitation + compression near object
+let ambientHeat     = 0.35;  // 0–1 heat factor: buoyancy + thermal state of particles
+let windSpeed       = 0.00112; // particle-viz free-stream (world-units/frame) = windMps × VIZ_WIND
+let windAxis        = 'x';   // 'x' | 'y' | 'z'
+let objInteract     = true;  // particles deflect off / are dragged by the imported model
+
+// Real physical inputs that drive the exact aerodynamics readouts
+let windMps    = 8;          // free-stream velocity (m/s) — the true value the aero math uses
+let modelSizeM = 0.30;       // physical size of the model's largest dimension (m)
+const VIZ_WIND = 0.00014;    // particle world-units/frame per (m/s); 8 m/s → 0.00112
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PORT POSITION UPDATE (sliders → world coords)
+// ─────────────────────────────────────────────────────────────────────────────
+function updatePorts() {
+  suctionPos.x   = +document.getElementById('suctXSl').value / 10;
+  suctionPos.y   = +document.getElementById('suctYSl').value / 10;
+  dischargePos.x = +document.getElementById('dischXSl').value / 10;
+  dischargePos.y = +document.getElementById('dischYSl').value / 10;
+  if (threeCtx) _updatePortMarkers();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MODEL SELECTION + COLORMAP HELPERS
+// ─────────────────────────────────────────────────────────────────────────────
+function _updateModelHighlight() {
+  if (!threeCtx || !threeCtx.modelSolid) return;
+  const sel = threeCtx.modelSelected;
+  threeCtx.modelSolid.material.emissive.setHex(sel ? 0x0a3060 : 0x081828);
+  threeCtx.modelSolid.material.opacity   = sel ? 0.68 : 0.42;
+  if (threeCtx.modelWire) threeCtx.modelWire.material.opacity = sel ? 0.88 : 0.55;
+  const badge = document.getElementById('modelSelBadge');
+  const hint  = document.getElementById('modelSelectHint');
+  if (badge) badge.style.display = sel ? '' : 'none';
+  if (hint)  hint.style.display  = sel ? 'none' : '';
+}
+
+function syncRpmDisplays() {
+  document.getElementById('fanRpmV').textContent  = fanRPM;
+  document.getElementById('fanRpmSl').value       = fanRPM;
+  const mV = document.getElementById('mRpmV');
+  const mS = document.getElementById('mRpmSl');
+  if (mV) mV.textContent = fanRPM;
+  if (mS) { mS.value = fanRPM; updateSliderFill(mS); }
+}
+
+function toggleFanModeFromModel() {
+  fanMode = !fanMode;
+  const mBtn = document.getElementById('mFanBtn');
+  if (mBtn) { mBtn.textContent = fanMode ? '⏸ STOP' : '▶ START'; mBtn.classList.toggle('active', fanMode); }
+  document.getElementById('fanModeBtn').textContent = fanMode ? 'FAN ON' : 'FAN OFF';
+  document.getElementById('fanModeBtn').classList.toggle('active', fanMode);
+  updateFanTip();
+  refreshAero();
+}
+
+function updateModelDirBtn() {
+  const lbl = fanCW ? '↻ CW' : '↺ CCW';
+  const mBtn = document.getElementById('mDirBtnM');
+  if (mBtn) mBtn.textContent = lbl;
+}
+
+function setColorMode(mode) {
+  colorMode = mode;
+  ['cmVel','cmPres','cmTherm','cmVort'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.classList.remove('active');
+  });
+  const map = { velocity:'cmVel', pressure:'cmPres', thermal:'cmTherm', vorticity:'cmVort' };
+  const el = document.getElementById(map[mode]);
+  if (el) el.classList.add('active');
+  const labels = {
+    velocity:  ['0','m/s','MAX'],
+    pressure:  ['LOW P','kPa','HIGH P'],
+    thermal:   ['COLD','°C','HOT'],
+    vorticity: ['0','ω','MAX'],
+  };
+  const [mn, mid, mx] = labels[mode] || labels.velocity;
+  document.getElementById('cmMinLbl').textContent = mn;
+  document.getElementById('cmMidLbl').textContent = mid;
+  document.getElementById('cmMaxLbl').textContent = mx;
+  // Paint the model surface by pressure/stress in pressure mode; restore otherwise.
+  if (threeCtx && threeCtx.modelSolid) {
+    if (mode === 'pressure') refreshAero();   // paints when colorMode === 'pressure'
+    else restoreModelMaterial();
+  }
+}
+
+function refreshModelStats() {
+  if (!threeCtx || !threeCtx.modelSelected) return;
+  const omega  = fanRPM * Math.PI / 30;          // rad/s
+  const Utip   = omega * 0.15;                   // 0.15m = half of 0.3m impeller diameter
+  const Mach   = (Utip / 343).toFixed(3);
+  const gamma  = 1.4;                            // air-like diatomic gas
+  const T1_K   = suctionT + 273.15;
+  const PR     = dischargeP / Math.max(suctionP, 1);
+  const T2_is_K = T1_K * Math.pow(PR, (gamma-1)/gamma);
+  const dT_is  = T2_is_K - T1_K;
+  const dT_act = dischargeT - suctionT;
+  const eta    = dT_act > 0.5 ? Math.min(0.99, dT_is / dT_act) : null;
+  const rho1   = (suctionP * 1000) / (287 * T1_K); // kg/m³ (ideal gas)
+  const Q_est  = (fanRPM / 1200) * 0.01;            // rough m³/s
+  const m_dot  = rho1 * Q_est;
+  const Cp     = 1005;                               // J/(kg·K)
+  const head_m = dT_is > 0 ? (Cp * dT_is / 9.81).toFixed(0) + ' m' : '—';
+  const pow_kW = (m_dot * Cp * Math.max(dT_act, 0) / 1000).toFixed(2);
+
+  document.getElementById('mTipSpd').textContent = Utip.toFixed(1) + ' m/s';
+  document.getElementById('mMach').textContent   = 'Ma ' + Mach;
+  document.getElementById('mDTis').textContent   = dT_is.toFixed(1) + ' °C';
+  document.getElementById('mEta').textContent    = eta !== null ? (eta*100).toFixed(1) + ' %' : '—';
+  document.getElementById('mHead').textContent   = head_m;
+  document.getElementById('mPow').textContent    = pow_kW + ' kW';
+  document.getElementById('mTipLbl').textContent = 'tip: ' + Utip.toFixed(1) + ' m/s';
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// READOUTS
+// ─────────────────────────────────────────────────────────────────────────────
+function refreshReadouts() {
+  const cr  = dischargeP / Math.max(suctionP, 1);
+  const dP  = dischargeP - suctionP;
+  const dT  = dischargeT - suctionT;
+
+  // Isentropic thermodynamics (γ=1.4 air-like gas)
+  const gamma  = 1.4;
+  const T1_K   = suctionT + 273.15;
+  const T2_is_K = T1_K * Math.pow(cr, (gamma-1)/gamma);
+  const dT_is  = T2_is_K - T1_K;
+  const eta    = dT > 0.5 ? Math.min(0.99, dT_is / dT) : null;
+  // Power estimate: ṁ × Cp × ΔT_actual, ṁ from ideal gas + rough flow rate
+  const rho1   = (suctionP * 1000) / (287 * T1_K);
+  const Q_est  = (fanRPM / 1200) * 0.01;
+  const pow_kW = (rho1 * Q_est * 1005 * Math.max(dT, 0) / 1000).toFixed(2);
+
+  // Work index = specific work normalized to ambient (isentropic head / 1000)
+  const work = (1005 * dT_is / 1000).toFixed(2);
+
+  // Overlay badges
+  document.getElementById('bSP').textContent = suctionP;
+  document.getElementById('bST').textContent = suctionT + ' °C';
+  document.getElementById('bCR').textContent = cr.toFixed(2) + ':1';
+  document.getElementById('bDP').textContent = dischargeP;
+  document.getElementById('bDT').textContent = dischargeT + ' °C';
+
+  // Right panel — Suction
+  document.getElementById('rSP').textContent     = suctionP + ' kPa';
+  document.getElementById('rST').textContent     = suctionT + ' °C';
+  document.getElementById('rSState').textContent = suctionT < -5 ? 'WET RISK ⚠' : 'SUPERHEATED';
+
+  // Right panel — Discharge
+  document.getElementById('rDP').textContent     = dischargeP + ' kPa';
+  document.getElementById('rDT').textContent     = dischargeT + ' °C';
+  document.getElementById('rDState').textContent = dischargeT > 120 ? 'HOT GAS ⚠' : dischargeT > 80 ? 'HOT GAS' : 'WARM GAS';
+
+  // Right panel — Compression
+  document.getElementById('rCR').textContent      = cr.toFixed(2) + ' : 1';
+  document.getElementById('rDPDelta').textContent = '+' + dP + ' kPa';
+  document.getElementById('rDTDelta').textContent = '+' + dT + ' °C';
+  document.getElementById('rWork').textContent    = work + ' kJ/kg';
+
+  // Right panel — Thermodynamics
+  document.getElementById('rTis').textContent = (T2_is_K - 273.15).toFixed(1) + ' °C';
+  document.getElementById('rEta').textContent = eta !== null ? (eta*100).toFixed(1) + ' %' : '—';
+  document.getElementById('rPow').textContent = pow_kW + ' kW';
+
+  // Range bars
+  const suctPct  = ((suctionP  - 50)  / (1000 - 50)  * 100).toFixed(1);
+  const dischPct = ((dischargeP - 200) / (4000 - 200) * 100).toFixed(1);
+  document.getElementById('rSP-bar').style.width = suctPct + '%';
+  document.getElementById('rDP-bar').style.width = dischPct + '%';
+
+  if (threeCtx && threeCtx.modelSelected) refreshModelStats();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// FAN CONTROLS
+// ─────────────────────────────────────────────────────────────────────────────
+function toggleFanMode() {
+  fanMode = !fanMode;
+  const btn = document.getElementById('fanModeBtn');
+  btn.textContent = fanMode ? 'FAN ON' : 'FAN OFF';
+  btn.classList.toggle('active', fanMode);
+  updateFanTip();
+  refreshAero();
+}
+function toggleFanDir() {
+  fanCW = !fanCW;
+  const lbl = fanCW ? '↻ CW' : '↺ CCW';
+  document.getElementById('fanDirBtn').textContent = lbl;
+  const mBtn = document.getElementById('mDirBtnM');
+  if (mBtn) mBtn.textContent = lbl;
+}
+function updateFanTip() {
+  // Impeller diameter 0.3 m (typical small centrifugal compressor)
+  const Utip = fanMode ? ((fanRPM * Math.PI / 30) * 0.15).toFixed(1) : '0.0';
+  document.getElementById('fanTipLbl').textContent = 'tip: ' + Utip + ' m/s';
+  document.getElementById('rTS').textContent = Utip + ' m/s';
+  if (threeCtx && threeCtx.modelSelected) refreshModelStats();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// THREE.JS SETUP
+// ─────────────────────────────────────────────────────────────────────────────
+let N_PART3D = 3000;
+let threeCtx  = null;
+
+function _init3D(container) {
+  if (typeof THREE === 'undefined') {
+    const err = document.createElement('div');
+    err.style.cssText = 'color:#ef4444;padding:20px;font-size:11px;position:absolute;top:0;left:0;z-index:99';
+    err.textContent = '⚠ Three.js CDN failed to load — check network and reload.';
+    container.appendChild(err);
+    return;
+  }
+  const W3 = container.clientWidth  || 820;
+  const H3 = container.clientHeight || 490;
+
+  const scene    = new THREE.Scene();
+  scene.background = new THREE.Color(0x08090c);
+  scene.fog        = new THREE.FogExp2(0x0b0e12, 0.14);
+
+  const camera   = new THREE.PerspectiveCamera(48, W3/H3, 0.01, 30);
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(W3, H3);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  // Insert before first child so overlay badges stay on top
+  container.insertBefore(renderer.domElement, container.firstChild);
+
+  // Room wireframe
+  const RX = 2.0, RY = 1.6, RZ = 1.6;
+  scene.add(new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(RX*2, RY*2, RZ*2)),
+    new THREE.LineBasicMaterial({ color: 0x1e2a3a, transparent: true, opacity: 0.55 })
+  ));
+
+  // Particles
+  const pPos3  = new Float32Array(N_PART3D * 3);
+  const pVel3  = new Float32Array(N_PART3D * 3);
+  const pCol3  = new Float32Array(N_PART3D * 3);
+  const pState = new Float32Array(N_PART3D); // 0=suction-cold, 1=discharge-hot
+  const pGeo3 = new THREE.BufferGeometry();
+  pGeo3.setAttribute('position', new THREE.BufferAttribute(pPos3, 3));
+  pGeo3.setAttribute('color',    new THREE.BufferAttribute(pCol3, 3));
+  const parts3 = new THREE.Points(pGeo3, new THREE.PointsMaterial({
+    size: 0.014, vertexColors: true, transparent: true, opacity: 0.88, sizeAttenuation: true,
+  }));
+  scene.add(parts3);
+  for (let p = 0; p < N_PART3D; p++) {
+    pPos3[p*3]   = (Math.random()-0.5)*RX*1.85;
+    pPos3[p*3+1] = (Math.random()-0.5)*RY*1.85;
+    pPos3[p*3+2] = (Math.random()-0.5)*RZ*1.85;
+    pVel3[p*3]   = (Math.random()-0.5)*0.002;
+    pVel3[p*3+1] = (Math.random()-0.5)*0.001;
+    pVel3[p*3+2] = (Math.random()-0.5)*0.002;
+    pCol3[p*3]   = 0.0; pCol3[p*3+1] = 0.40; pCol3[p*3+2] = 0.85;
+  }
+
+  // Lighting — neutral industrial palette
+  scene.add(new THREE.AmbientLight(0x1a2233, 7));
+  const dL1 = new THREE.DirectionalLight(0x38bdf8, 4);    dL1.position.set( 2,  2,  1); scene.add(dL1);
+  const dL2 = new THREE.DirectionalLight(0x8899aa, 2.0);  dL2.position.set(-2, -1, -1); scene.add(dL2);
+  const dL3 = new THREE.DirectionalLight(0x6688aa, 1.5);  dL3.position.set( 0,  3, -2); scene.add(dL3);
+  const dL4 = new THREE.DirectionalLight(0xf97316, 2);    dL4.position.set( 1, -3,  2); scene.add(dL4);
+  const dL5 = new THREE.DirectionalLight(0xffffff, 1);    dL5.position.set(-1,  1,  3); scene.add(dL5);
+
+  // Suction port marker — blue sphere + inward arrow
+  const suctMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.07, 14, 10),
+    new THREE.MeshPhongMaterial({ color: 0x38bdf8, emissive: 0x063045, transparent: true, opacity: 0.90 })
+  );
+  const suctLight = new THREE.PointLight(0x38bdf8, 3.0, 1.1);
+  const suctArrow = new THREE.Mesh(
+    new THREE.ConeGeometry(0.045, 0.16, 8),
+    new THREE.MeshPhongMaterial({ color: 0x38bdf8, emissive: 0x041e2e })
+  );
+  scene.add(suctMesh); scene.add(suctLight); scene.add(suctArrow);
+
+  // Discharge port marker — orange sphere + outward arrow
+  const dischMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(0.07, 14, 10),
+    new THREE.MeshPhongMaterial({ color: 0xf97316, emissive: 0x3a1500, transparent: true, opacity: 0.90 })
+  );
+  const dischLight = new THREE.PointLight(0xf97316, 3.0, 1.1);
+  const dischArrow = new THREE.Mesh(
+    new THREE.ConeGeometry(0.045, 0.16, 8),
+    new THREE.MeshPhongMaterial({ color: 0xf97316, emissive: 0x281000 })
+  );
+  scene.add(dischMesh); scene.add(dischLight); scene.add(dischArrow);
+  // Ports were the old "importer/exporter"; particles now react to the model
+  // instead, so the port markers stay hidden.
+  for (const m of [suctMesh, suctLight, suctArrow, dischMesh, dischLight, dischArrow]) m.visible = false;
+
+  threeCtx = {
+    scene, camera, renderer,
+    RX, RY, RZ,
+    pPos3, pVel3, pCol3, pGeo3, parts3, pState,
+    theta3: 0.30, phi3: 0.45, r3: 3.2,
+    mDown3: false, lastMX3: 0, lastMY3: 0,
+    suctMesh, suctLight, suctArrow,
+    dischMesh, dischLight, dischArrow,
+    modelSolid: null, modelWire: null, modelGeo: null,
+    modelWireOnly: false, modelSelected: false,
+    occ: null,       // voxel occupancy field of the imported model
+    modelPhys: null, // physical geometry (tip radius, areas) for aero readouts
+    frameCount: 0, lastFpsTime: performance.now(),
+    nearObj: 0, avgSpd: 0,
+  };
+
+  threeCtx.setCamera3 = function() {
+    const { theta3, phi3, r3 } = threeCtx;
+    camera.position.set(
+      r3 * Math.sin(theta3) * Math.cos(phi3),
+      r3 * Math.sin(phi3),
+      r3 * Math.cos(theta3) * Math.cos(phi3),
+    );
+    camera.lookAt(0, 0, 0);
+  };
+  threeCtx.setCamera3();
+  _updatePortMarkers();
+
+  // ── Mouse orbit + zoom ──
+  let _dragDist = 0;
+  renderer.domElement.addEventListener('mousedown', e => {
+    threeCtx.mDown3=true; threeCtx.lastMX3=e.clientX; threeCtx.lastMY3=e.clientY;
+    _dragDist = 0;
+  });
+  window.addEventListener('mouseup', () => { threeCtx.mDown3=false; });
+  renderer.domElement.addEventListener('mousemove', e => {
+    if (!threeCtx.mDown3) return;
+    _dragDist += Math.abs(e.clientX-threeCtx.lastMX3) + Math.abs(e.clientY-threeCtx.lastMY3);
+    threeCtx.theta3 -= (e.clientX-threeCtx.lastMX3)*0.007;
+    threeCtx.phi3 = Math.max(0.07, Math.min(1.45, threeCtx.phi3-(e.clientY-threeCtx.lastMY3)*0.004));
+    threeCtx.lastMX3=e.clientX; threeCtx.lastMY3=e.clientY;
+    threeCtx.setCamera3();
+  });
+  // ── Click-to-select imported model ──
+  renderer.domElement.addEventListener('click', e => {
+    if (_dragDist > 8 || !threeCtx.modelSolid) return;
+    const rect = renderer.domElement.getBoundingClientRect();
+    const mouse = new THREE.Vector2(
+      ((e.clientX - rect.left) / rect.width)  * 2 - 1,
+      -((e.clientY - rect.top)  / rect.height) * 2 + 1
+    );
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(mouse, camera);
+    const hits = ray.intersectObjects([threeCtx.modelSolid], false);
+    threeCtx.modelSelected = hits.length > 0 ? !threeCtx.modelSelected : false;
+    _updateModelHighlight();
+    if (threeCtx.modelSelected) {
+      document.querySelectorAll('.rtab').forEach(t => t.classList.remove('active'));
+      document.querySelectorAll('.rtab-panel').forEach(p => p.classList.remove('active'));
+      document.querySelectorAll('.rtab')[2].classList.add('active');
+      document.getElementById('rtab-model').classList.add('active');
+      syncRpmDisplays();
+      refreshModelStats();
+    }
+  });
+  renderer.domElement.addEventListener('wheel', e => {
+    threeCtx.r3 = Math.max(0.6, Math.min(7.0, threeCtx.r3+e.deltaY*0.001));
+    threeCtx.setCamera3(); e.preventDefault();
+  }, { passive: false });
+
+  // ── Touch orbit + pinch ──
+  let _td = 0;
+  renderer.domElement.addEventListener('touchstart', e => {
+    if (e.touches.length===1){ threeCtx.mDown3=true; threeCtx.lastMX3=e.touches[0].clientX; threeCtx.lastMY3=e.touches[0].clientY; }
+    if (e.touches.length===2){ _td=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY); }
+  },{passive:true});
+  renderer.domElement.addEventListener('touchmove', e => {
+    if (e.touches.length===1 && threeCtx.mDown3){
+      threeCtx.theta3-=(e.touches[0].clientX-threeCtx.lastMX3)*0.007;
+      threeCtx.phi3=Math.max(0.07,Math.min(1.45,threeCtx.phi3-(e.touches[0].clientY-threeCtx.lastMY3)*0.004));
+      threeCtx.lastMX3=e.touches[0].clientX; threeCtx.lastMY3=e.touches[0].clientY;
+      threeCtx.setCamera3();
+    }
+    if (e.touches.length===2){
+      const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
+      threeCtx.r3=Math.max(0.6,Math.min(7.0,threeCtx.r3*(_td/d))); _td=d; threeCtx.setCamera3();
+    }
+  },{passive:true});
+  renderer.domElement.addEventListener('touchend', ()=>{ threeCtx.mDown3=false; },{passive:true});
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DYNAMIC PARTICLE COUNT
+// ─────────────────────────────────────────────────────────────────────────────
+function setParticleCount(n) {
+  if (!threeCtx) return;
+  N_PART3D = n;
+  const { RX, RY, RZ, pGeo3 } = threeCtx;
+  const pPos3  = new Float32Array(n * 3);
+  const pVel3  = new Float32Array(n * 3);
+  const pCol3  = new Float32Array(n * 3);
+  const pState = new Float32Array(n);
+  threeCtx.pState = pState;
+  for (let p = 0; p < n; p++) {
+    pPos3[p*3]   = (Math.random()-0.5)*RX*1.85;
+    pPos3[p*3+1] = (Math.random()-0.5)*RY*1.85;
+    pPos3[p*3+2] = (Math.random()-0.5)*RZ*1.85;
+    pVel3[p*3]   = (Math.random()-0.5)*0.002;
+    pVel3[p*3+1] = (Math.random()-0.5)*0.001;
+    pVel3[p*3+2] = (Math.random()-0.5)*0.002;
+    pCol3[p*3]   = 0.0; pCol3[p*3+1] = 0.40; pCol3[p*3+2] = 0.85;
+  }
+  threeCtx.pPos3 = pPos3;
+  threeCtx.pVel3 = pVel3;
+  threeCtx.pCol3 = pCol3;
+  // Replace BufferAttributes so GPU gets the new arrays
+  pGeo3.setAttribute('position', new THREE.BufferAttribute(pPos3, 3));
+  pGeo3.setAttribute('color',    new THREE.BufferAttribute(pCol3, 3));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PORT MARKER PLACEMENT
+// ─────────────────────────────────────────────────────────────────────────────
+function _updatePortMarkers() {
+  const c3  = threeCtx;
+  const _up = new THREE.Vector3(0, 1, 0);
+
+  // ── Suction (points INWARD toward origin) ──────────────────────────────────
+  c3.suctMesh.position.set(suctionPos.x, suctionPos.y, suctionPos.z);
+  c3.suctLight.position.set(suctionPos.x, suctionPos.y, suctionPos.z);
+  {
+    const len = Math.sqrt(suctionPos.x**2 + suctionPos.y**2 + suctionPos.z**2) || 1;
+    const ix = -suctionPos.x/len, iy = -suctionPos.y/len, iz = -suctionPos.z/len;
+    const inward = new THREE.Vector3(ix, iy, iz);
+    c3.suctArrow.position.set(suctionPos.x + ix*0.20, suctionPos.y + iy*0.20, suctionPos.z + iz*0.20);
+    c3.suctArrow.setRotationFromQuaternion(
+      new THREE.Quaternion().setFromUnitVectors(_up, inward)
+    );
+  }
+
+  // ── Discharge (points OUTWARD away from origin) ────────────────────────────
+  c3.dischMesh.position.set(dischargePos.x, dischargePos.y, dischargePos.z);
+  c3.dischLight.position.set(dischargePos.x, dischargePos.y, dischargePos.z);
+  {
+    const len = Math.sqrt(dischargePos.x**2 + dischargePos.y**2 + dischargePos.z**2) || 1;
+    const ox = dischargePos.x/len, oy = dischargePos.y/len, oz = dischargePos.z/len;
+    const outward = new THREE.Vector3(ox, oy, oz);
+    c3.dischArrow.position.set(dischargePos.x + ox*0.20, dischargePos.y + oy*0.20, dischargePos.z + oz*0.20);
+    c3.dischArrow.setRotationFromQuaternion(
+      new THREE.Quaternion().setFromUnitVectors(_up, outward)
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PARTICLE SIMULATION — particles exist in the room and react to the model
+// ─────────────────────────────────────────────────────────────────────────────
+function update3DScene() {
+  if (!threeCtx) return;
+  const c3 = threeCtx;
+  const { RX, RY, RZ, pPos3, pVel3, pCol3, pState } = c3;
+
+  const drag = 0.974;
+  // Heat raises thermal agitation + buoyancy; pressure adds a little agitation.
+  const brow = 0.00052 * (0.55 + ambientHeat * 0.9) * (0.6 + ambientPressure * 0.4);
+  const buoy = 0.000022 * (0.2 + ambientHeat * 2.4);
+
+  // Standalone virtual fan disk (fan axis = Y) — only when no model is loaded;
+  // once a model is imported, the object itself drives the swirl.
+  const fanR3D = 0.85;
+  const Utip3D = (!c3.occ && fanMode && fanRPM > 0) ? Math.min(0.020, fanRPM / 175000) : 0;
+  const fanDir = fanCW ? 1 : -1;
+
+  // Imported model orientation + spin (rad/frame) for local-frame sampling and
+  // the tangential drag a spinning object imparts to nearby air.
+  const occ       = c3.occ;
+  const modelRot  = c3.modelSolid ? c3.modelSolid.rotation.y : 0;
+  const cosT = Math.cos(modelRot), sinT = Math.sin(modelRot);
+  const spinOmega = (c3.modelSolid && fanMode && fanRPM > 0)
+    ? (fanCW ? 1 : -1) * fanRPM * Math.PI / 1800 : 0;
+
+  let nearObj = 0, spdSum = 0;
+
+  for (let p = 0; p < N_PART3D; p++) {
+    const p3 = p * 3;
+    let vx = pVel3[p3], vy = pVel3[p3+1], vz = pVel3[p3+2];
+
+    // Brownian / thermal motion + buoyancy
+    vx += (Math.random()-0.5)*brow;
+    vy += (Math.random()-0.5)*brow*0.5 + buoy;
+    vz += (Math.random()-0.5)*brow;
+
+    // Ambient free-stream — reveals how flow moves around the object
+    if (windSpeed !== 0) {
+      if      (windAxis === 'x') vx += windSpeed;
+      else if (windAxis === 'y') vy += windSpeed;
+      else                       vz += windSpeed;
+    }
+
+    // Standalone virtual fan disk (only when no model is loaded)
+    if (Utip3D > 0) {
+      const px = pPos3[p3], pz = pPos3[p3+2];
+      const r2d = Math.sqrt(px*px + pz*pz);
+      if (r2d < fanR3D && r2d > 0.01) {
+        const rn  = r2d / fanR3D;
+        const tx  = fanDir*(-pz/r2d), tz = fanDir*(px/r2d);
+        const rx  = px/r2d,           rz = pz/r2d;
+        const str = (0.05 + rn*0.10) * 28;
+        vx += Utip3D * (tx*(1-rn*0.65) + rx*rn*1.25) * str;
+        vz += Utip3D * (tz*(1-rn*0.65) + rz*rn*1.25) * str;
+        vy -= pPos3[p3+1] * 0.004 * (1-rn);
+      }
+    }
+
+    // ── Object interaction — deflect around / be dragged by the imported model ─
+    let occHere = 0;
+    if (occ) {
+      const wx = pPos3[p3], wy = pPos3[p3+1], wz = pPos3[p3+2];
+      const lx = wx*cosT - wz*sinT;   // world → model-local (undo the model's spin)
+      const lz = wx*sinT + wz*cosT;
+      const ly = wy;
+      const fi = (lx - occ.minx) / occ.cs;
+      const fj = (ly - occ.miny) / occ.cs;
+      const fk = (lz - occ.minz) / occ.cs;
+      if (fi >= 0 && fi < occ.gx && fj >= 0 && fj < occ.gy && fk >= 0 && fk < occ.gz) {
+        const ci = fi|0, cj = fj|0, ck = fk|0;
+        occHere = occ.occf[(ci*occ.gy + cj)*occ.gz + ck];
+        if (occHere > 0.05) {
+          // Outward normal = -∇occ (local); fall back to radial for deep interior.
+          let nlx = _occAt(occ, ci-1, cj, ck) - _occAt(occ, ci+1, cj, ck);
+          let nly = _occAt(occ, ci, cj-1, ck) - _occAt(occ, ci, cj+1, ck);
+          let nlz = _occAt(occ, ci, cj, ck-1) - _occAt(occ, ci, cj, ck+1);
+          let nl  = Math.hypot(nlx, nly, nlz);
+          if (nl < 0.02) {
+            const rl = Math.hypot(lx, ly, lz) || 1e-6;
+            nlx = lx/rl; nly = ly/rl; nlz = lz/rl;
+          } else { nlx /= nl; nly /= nl; nlz /= nl; }
+          const nwx = nlx*cosT + nlz*sinT;   // local normal → world
+          const nwy = nly;
+          const nwz = -nlx*sinT + nlz*cosT;
+          const push = (0.004 + occHere*0.011) * (0.6 + ambientPressure*0.4);
+          vx += nwx*push; vy += nwy*push; vz += nwz*push;
+          const vdotn = vx*nwx + vy*nwy + vz*nwz;   // cancel inward velocity → slide
+          if (vdotn < 0) { vx -= vdotn*nwx; vy -= vdotn*nwy; vz -= vdotn*nwz; }
+          // A spinning object drags nearby air tangentially around its Y axis.
+          if (spinOmega !== 0) {
+            const rxz = Math.hypot(wx, wz) || 1e-6;
+            const tux = -wz/rxz, tuz = wx/rxz;   // CCW tangential unit vector
+            const s = Math.sign(spinOmega) * Math.min(0.045, Math.abs(spinOmega)*0.03);
+            const couple = occHere * 0.15;
+            vx += (tux*s - vx) * couple;
+            vz += (tuz*s - vz) * couple;
+          }
+          // The object acts as a mild heat source (visible in thermal mode).
+          pState[p] = Math.min(1, pState[p] + occHere * ambientHeat * 0.04);
+          if (occHere > 0.15) nearObj++;
+        }
+      }
+    }
+
+    // Thermal state relaxes toward the ambient heat level
+    pState[p] += (ambientHeat - pState[p]) * 0.02;
+
+    // Drag
+    vx *= drag; vy *= drag; vz *= drag;
+
+    pPos3[p3]   += vx;
+    pPos3[p3+1] += vy;
+    pPos3[p3+2] += vz;
+
+    // Room walls — wrap along the wind axis (steady free-stream), reflect else
+    const wrap = windSpeed !== 0;
+    if (wrap && windAxis === 'x') { if (pPos3[p3] >  RX) pPos3[p3] = -RX; else if (pPos3[p3] < -RX) pPos3[p3] = RX; }
+    else { if (pPos3[p3] < -RX) { pPos3[p3] = -RX; vx*=-0.28; } else if (pPos3[p3] > RX) { pPos3[p3] = RX; vx*=-0.28; } }
+    if (wrap && windAxis === 'y') { if (pPos3[p3+1] >  RY) pPos3[p3+1] = -RY; else if (pPos3[p3+1] < -RY) pPos3[p3+1] = RY; }
+    else { if (pPos3[p3+1] < -RY) { pPos3[p3+1] = -RY; vy*=-0.28; } else if (pPos3[p3+1] > RY) { pPos3[p3+1] = RY; vy*=-0.28; } }
+    if (wrap && windAxis === 'z') { if (pPos3[p3+2] >  RZ) pPos3[p3+2] = -RZ; else if (pPos3[p3+2] < -RZ) pPos3[p3+2] = RZ; }
+    else { if (pPos3[p3+2] < -RZ) { pPos3[p3+2] = -RZ; vz*=-0.28; } else if (pPos3[p3+2] > RZ) { pPos3[p3+2] = RZ; vz*=-0.28; } }
+
+    pVel3[p3]=vx; pVel3[p3+1]=vy; pVel3[p3+2]=vz;
+
+    // ── Particle colour — jet colormap (OpenFOAM/ParaView style) ──────────
+    const spd = Math.sqrt(vx*vx+vy*vy+vz*vz);
+    spdSum += spd;
+    let t01 = 0;
+    if (colorMode === 'velocity') {
+      t01 = Math.min(1, spd * 2000);
+    } else if (colorMode === 'pressure') {
+      // Bernoulli-ish static pressure: high where flow stagnates / compresses
+      // against the object (slow + high occupancy), low in fast wake regions.
+      t01 = 0.45 + (ambientPressure - 1)*0.20 + occHere*0.55 - spd*spd*700;
+      t01 = Math.max(0, Math.min(1, t01));
+    } else if (colorMode === 'thermal') {
+      t01 = pState[p];
+    } else { // vorticity — tangential velocity around Y axis
+      const px3 = pPos3[p3], pz3 = pPos3[p3+2];
+      const r2d = Math.sqrt(px3*px3 + pz3*pz3);
+      if (r2d > 0.01) t01 = Math.min(1, Math.abs(vx*(-pz3/r2d) + vz*(px3/r2d)) * 2800);
+    }
+    // Jet colormap: blue→cyan→green→yellow→red
+    let r, g, b;
+    if      (t01 < 0.125) { r=0;              g=0;             b=0.5+t01*4; }
+    else if (t01 < 0.375) { r=0;              g=(t01-0.125)*4; b=1; }
+    else if (t01 < 0.625) { r=(t01-0.375)*4;  g=1;             b=1-(t01-0.375)*4; }
+    else if (t01 < 0.875) { r=1;              g=1-(t01-0.625)*4; b=0; }
+    else                  { r=1-(t01-0.875)*4; g=0;            b=0; }
+    pCol3[p3]   = Math.max(0, Math.min(1, r));
+    pCol3[p3+1] = Math.max(0, Math.min(1, g));
+    pCol3[p3+2] = Math.max(0, Math.min(1, b));
+  }
+
+  c3.nearObj = nearObj;
+  c3.avgSpd  = spdSum / N_PART3D;
+  c3.pGeo3.attributes.position.needsUpdate = true;
+  c3.pGeo3.attributes.color.needsUpdate    = true;
+
+  // Auto-rotate camera when not dragging
+  if (!c3.mDown3) { c3.theta3 += 0.0012; c3.setCamera3(); }
+
+  // Spin imported model at RPM
+  if (c3.modelSolid && fanMode && fanRPM > 0) {
+    const dTheta = (fanCW ? 1 : -1) * fanRPM * Math.PI / 1800;
+    c3.modelSolid.rotation.y += dTheta;
+    if (c3.modelWire) c3.modelWire.rotation.y += dTheta;
+  }
+
+  // FPS + right-panel stats (update every second)
+  c3.frameCount++;
+  const now = performance.now();
+  if (now - c3.lastFpsTime > 1000) {
+    document.getElementById('fpsB').textContent = c3.frameCount + ' FPS';
+    c3.frameCount = 0; c3.lastFpsTime = now;
+    document.getElementById('rPS').textContent  = nearObj;
+    document.getElementById('rPD').textContent  = (windSpeed * 820).toFixed(2) + ' m/s';
+    document.getElementById('rPV').textContent  = (c3.avgSpd * 820).toFixed(2) + ' m/s';
+  }
+
+  c3.renderer.render(c3.scene, c3.camera);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MAIN RENDER LOOP
+// ─────────────────────────────────────────────────────────────────────────────
+function loop() {
+  requestAnimationFrame(loop);
+  update3DScene();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OBSTACLE FIELD — voxelize the imported mesh so particles can flow around it
+// ─────────────────────────────────────────────────────────────────────────────
+// Builds a smoothed occupancy grid (0=open air, 1=solid) in the model's LOCAL
+// frame. Particles sample it each frame (transformed by the model's spin) to get
+// pushed out of / dragged around the object. Built once per import.
+function _buildObstacleField(geo) {
+  const G = 40; // cells across the largest axis
+  const pos = geo.attributes.position.array;
+  const nTri = (pos.length / 9) | 0;
+  geo.computeBoundingBox();
+  const bb = geo.boundingBox;
+  const margin = 0.05;
+  const minx = bb.min.x - margin, miny = bb.min.y - margin, minz = bb.min.z - margin;
+  const maxx = bb.max.x + margin, maxy = bb.max.y + margin, maxz = bb.max.z + margin;
+  const cs = Math.max(maxx - minx, maxy - miny, maxz - minz) / G || 1;
+  const gx = Math.max(1, Math.ceil((maxx - minx) / cs));
+  const gy = Math.max(1, Math.ceil((maxy - miny) / cs));
+  const gz = Math.max(1, Math.ceil((maxz - minz) / cs));
+  const idx = (i, j, k) => (i * gy + j) * gz + k;
+  const solid = new Uint8Array(gx * gy * gz);
+
+  // 1) Surface voxelization — sample each triangle at ≤ half-cell spacing.
+  for (let t = 0; t < nTri; t++) {
+    const o = t * 9;
+    const ax = pos[o],   ay = pos[o+1], az = pos[o+2];
+    const bx = pos[o+3], by = pos[o+4], bz = pos[o+5];
+    const cx = pos[o+6], cy = pos[o+7], cz = pos[o+8];
+    const e1 = Math.hypot(bx-ax, by-ay, bz-az);
+    const e2 = Math.hypot(cx-ax, cy-ay, cz-az);
+    const n = Math.min(64, Math.max(1, Math.ceil(Math.max(e1, e2) / (cs * 0.5))));
+    for (let u = 0; u <= n; u++) {
+      for (let v = 0; v <= n - u; v++) {
+        const bu = u / n, bv = v / n, bw = 1 - bu - bv;
+        const x = ax*bw + bx*bu + cx*bv;
+        const y = ay*bw + by*bu + cy*bv;
+        const z = az*bw + bz*bu + cz*bv;
+        let i = ((x-minx)/cs)|0, j = ((y-miny)/cs)|0, k = ((z-minz)/cs)|0;
+        if (i < 0) i = 0; else if (i >= gx) i = gx-1;
+        if (j < 0) j = 0; else if (j >= gy) j = gy-1;
+        if (k < 0) k = 0; else if (k >= gz) k = gz-1;
+        solid[idx(i, j, k)] = 1;
+      }
+    }
+  }
+
+  // 2) Flood-fill "outside" from the grid boundary; unreached non-surface cells
+  //    are interior → mark solid (fills closed models; harmless for open ones).
+  const outside = new Uint8Array(solid.length);
+  const stack = [];
+  for (let i = 0; i < gx; i++) for (let j = 0; j < gy; j++) for (let k = 0; k < gz; k++) {
+    if (i === 0 || i === gx-1 || j === 0 || j === gy-1 || k === 0 || k === gz-1) {
+      const id = idx(i, j, k);
+      if (!solid[id] && !outside[id]) { outside[id] = 1; stack.push(i, j, k); }
+    }
+  }
+  while (stack.length) {
+    const k = stack.pop(), j = stack.pop(), i = stack.pop();
+    const step = (ni, nj, nk) => {
+      if (ni < 0 || ni >= gx || nj < 0 || nj >= gy || nk < 0 || nk >= gz) return;
+      const nid = idx(ni, nj, nk);
+      if (!solid[nid] && !outside[nid]) { outside[nid] = 1; stack.push(ni, nj, nk); }
+    };
+    step(i-1, j, k); step(i+1, j, k);
+    step(i, j-1, k); step(i, j+1, k);
+    step(i, j, k-1); step(i, j, k+1);
+  }
+  for (let id = 0; id < solid.length; id++) if (!solid[id] && !outside[id]) solid[id] = 1;
+
+  // 3) One 3×3×3 box blur → smooth occupancy for a stable outward gradient.
+  const occf = new Float32Array(solid.length);
+  for (let i = 0; i < gx; i++) for (let j = 0; j < gy; j++) for (let k = 0; k < gz; k++) {
+    let s = 0, c = 0;
+    for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) for (let dk = -1; dk <= 1; dk++) {
+      const ni = i+di, nj = j+dj, nk = k+dk;
+      if (ni < 0 || ni >= gx || nj < 0 || nj >= gy || nk < 0 || nk >= gz) continue;
+      s += solid[idx(ni, nj, nk)]; c++;
+    }
+    occf[idx(i, j, k)] = s / c;
+  }
+
+  return { gx, gy, gz, minx, miny, minz, cs, occf };
+}
+
+// Occupancy at a grid cell (0 outside the grid).
+function _occAt(occ, i, j, k) {
+  if (i < 0 || i >= occ.gx || j < 0 || j >= occ.gy || k < 0 || k >= occ.gz) return 0;
+  return occ.occf[(i * occ.gy + j) * occ.gz + k];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// AERODYNAMICS — exact closed-form flow physics (SI units) for the readouts
+// ─────────────────────────────────────────────────────────────────────────────
+// Ideal-gas density, Sutherland viscosity, Bernoulli dynamic/stagnation pressure,
+// and flat-plate (Blasius laminar / Prandtl 1/7 turbulent) skin friction. Verified
+// against standard air properties. Pure function of its inputs.
+function computeAero(p) {
+  const R = 287.05, GAMMA = 1.4;
+  const T = p.T_K, Pinf = p.Pinf_Pa;
+  const rho = Pinf / (R * T);                                              // ideal gas
+  const mu  = 1.716e-5 * Math.pow(T/273.15, 1.5) * (273.15+110.4)/(T+110.4); // Sutherland
+  const nu  = mu / rho;
+  const a   = Math.sqrt(GAMMA * R * T);                                    // speed of sound
+  const V   = Math.max(0, p.Vinf);
+  const omega = p.fanOn ? 2*Math.PI*p.rpm/60 : 0;                          // rad/s
+  const Vtip  = Math.sqrt(V*V + Math.pow(omega*p.tipRadiusM, 2));          // rel. air speed @ tip
+  const q     = 0.5*rho*V*V;                                              // free-stream dyn. pressure
+  const qtip  = 0.5*rho*Vtip*Vtip;
+  const L     = Math.max(p.lengthM, 1e-4);
+  const ReL   = V>0    ? rho*V*L/mu    : 0;
+  const Retip = Vtip>0 ? rho*Vtip*L/mu : 0;
+  const laminar = ReL < 5e5;
+  let CfLocal = 0, CFavg = 0;
+  if (ReL > 0) {
+    if (laminar) { CfLocal = 0.664/Math.sqrt(ReL);        CFavg = 1.328/Math.sqrt(ReL); }
+    else         { CfLocal = 0.0592/Math.pow(ReL, 0.2);   CFavg = 0.074/Math.pow(ReL, 0.2); }
+  }
+  const tau_w  = CfLocal * q;                                             // wall shear @ trailing edge
+  const Ffric  = CFavg * q * p.wettedAreaM2;                              // skin-friction drag
+  const CdForm = p.CdForm ?? 0.9;                                         // bluff-body estimate
+  const Fpress = CdForm * q * p.frontalAreaM2;                            // form (pressure) drag
+  return {
+    rho, mu, nu, a, omega, Vinf: V, Vtip, q, qtip,
+    dPstag: q, dPtip: qtip, ReL, Retip, laminar,
+    CfLocal, CFavg, tau_w, Ffric, CdForm, Fpress, Fdrag: Ffric + Fpress,
+    MachTip: Vtip / a, peakLoad: Math.max(q, qtip),
+  };
+}
+
+// Physical geometry of the imported model (world units — scaled to metres later).
+function _computeModelPhysics(geo) {
+  const pos = geo.attributes.position.array;
+  const nTri = (pos.length / 9) | 0;
+  geo.computeBoundingBox();
+  const bb = geo.boundingBox;
+  const bx = bb.max.x - bb.min.x, by = bb.max.y - bb.min.y, bz = bb.max.z - bb.min.z;
+  let tipR = 0, wetted = 0;
+  for (let t = 0; t < nTri; t++) {
+    const o = t*9;
+    const ax=pos[o],   ay=pos[o+1], az=pos[o+2];
+    const b1=pos[o+3], b2=pos[o+4], b3=pos[o+5];
+    const c1=pos[o+6], c2=pos[o+7], c3v=pos[o+8];
+    tipR = Math.max(tipR, Math.hypot(ax,az), Math.hypot(b1,b3), Math.hypot(c1,c3v));
+    const ux=b1-ax, uy=b2-ay, uz=b3-az, vx=c1-ax, vy=c2-ay, vz=c3v-az;
+    const cx=uy*vz-uz*vy, cy=uz*vx-ux*vz, cz=ux*vy-uy*vx;
+    wetted += 0.5*Math.hypot(cx, cy, cz);              // triangle area = ½|AB×AC|
+  }
+  return { bx, by, bz, maxDimW: Math.max(bx,by,bz), tipRadiusW: tipR, wettedAreaW2: wetted };
+}
+
+// Recompute + display the aerodynamic quantities. Returns the aero object.
+function refreshAero() {
+  const c3   = threeCtx;
+  const phys = c3 && c3.modelPhys;
+  const Pinf = ambientPressure * 101325;          // relative × 1 atm
+  const T_K  = 273.15 + ambientHeat * 200;        // heat 0..1 → 0..200 °C
+
+  let tipRadiusM = 0, lengthM = 0, frontalAreaM2 = 0, wettedAreaM2 = 0;
+  if (phys && phys.maxDimW > 0) {
+    const mpw = modelSizeM / phys.maxDimW;                 // metres per world unit
+    tipRadiusM   = phys.tipRadiusW * mpw;
+    wettedAreaM2 = phys.wettedAreaW2 * mpw * mpw;
+    let frontalW2, lengthW;
+    if      (windAxis === 'x') { frontalW2 = phys.by*phys.bz; lengthW = phys.bx; }
+    else if (windAxis === 'y') { frontalW2 = phys.bx*phys.bz; lengthW = phys.by; }
+    else                       { frontalW2 = phys.bx*phys.by; lengthW = phys.bz; }
+    frontalAreaM2 = frontalW2 * mpw * mpw;
+    lengthM       = lengthW * mpw;
+  }
+
+  const a = computeAero({
+    Pinf_Pa: Pinf, T_K, Vinf: windMps, rpm: fanRPM, fanOn: fanMode,
+    tipRadiusM, lengthM, frontalAreaM2, wettedAreaM2,
+  });
+
+  const set = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
+  const pa  = x => Math.abs(x) >= 1000 ? (x/1000).toFixed(2)+' kPa' : x.toFixed(1)+' Pa';
+  const fN  = x => Math.abs(x) >= 1 ? x.toFixed(2)+' N' : (x*1000).toFixed(1)+' mN';
+  const hasModel = !!phys;
+
+  set('aRho',  a.rho.toFixed(3) + ' kg/m³');
+  set('aMu',   a.mu.toExponential(2) + ' Pa·s');
+  set('aVinf', a.Vinf.toFixed(1) + ' m/s');
+  set('aVtip', hasModel && fanMode ? a.Vtip.toFixed(1) + ' m/s  (M ' + a.MachTip.toFixed(2) + ')' : '—');
+  set('aRe',   hasModel && a.ReL > 0 ? a.ReL.toExponential(2) + '  ' + (a.laminar ? 'laminar' : 'turbulent') : '—');
+  set('aQ',    pa(a.q));
+  set('aStag', pa(a.dPstag));
+  set('aTip',  hasModel && fanMode ? pa(a.dPtip) : '—');
+  set('aTau',  hasModel && a.tau_w > 0 ? a.tau_w.toFixed(3) + ' Pa' : '—');
+  set('aDrag', hasModel ? fN(a.Fdrag) + '  (µ ' + fN(a.Ffric) + ')' : '—');
+  set('aPeak', hasModel ? pa(a.peakLoad) : pa(a.dPstag));
+
+  if (colorMode === 'pressure' && c3 && c3.modelSolid) paintModelPressure(a);
+  return a;
+}
+
+// Colour the model surface by relative pressure/stress → shows the stress points.
+// Spinning: rotational dynamic pressure ∝ (ω·r)² → tip red. Still: free-stream
+// stagnation (windward face red, lee side blue). Recomputed only on change.
+function paintModelPressure(a) {
+  const c3 = threeCtx;
+  if (!c3 || !c3.modelSolid || !c3.modelGeo) return;
+  const geo = c3.modelGeo;
+  const posA = geo.attributes.position, norA = geo.attributes.normal;
+  if (!posA || !norA) return;
+  const n = posA.count;
+  const spinning = a.omega > 0.01 && c3.modelPhys && c3.modelPhys.tipRadiusW > 1e-4;
+  const Rw = (c3.modelPhys && c3.modelPhys.tipRadiusW) || 1;
+
+  // Free-stream direction in the model's local frame (undo the model's Y spin).
+  const rot = c3.modelSolid.rotation.y, cT = Math.cos(rot), sT = Math.sin(rot);
+  const fw = windAxis === 'x' ? [1,0,0] : windAxis === 'y' ? [0,1,0] : [0,0,1];
+  const fl = [ fw[0]*cT - fw[2]*sT, fw[1], fw[0]*sT + fw[2]*cT ];
+
+  const colors = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    let t01;
+    if (spinning) {
+      const r = Math.hypot(posA.getX(i), posA.getZ(i));
+      t01 = Math.min(1, (r/Rw)*(r/Rw));                 // (ω r)² normalised → tip = red
+    } else {
+      const cp = -(norA.getX(i)*fl[0] + norA.getY(i)*fl[1] + norA.getZ(i)*fl[2]);
+      t01 = Math.max(0, Math.min(1, 0.5 + 0.5*cp));     // +1 facing flow = stagnation = red
+    }
+    let cr, cg, cb;
+    if      (t01 < 0.125) { cr=0; cg=0; cb=0.5+t01*4; }
+    else if (t01 < 0.375) { cr=0; cg=(t01-0.125)*4; cb=1; }
+    else if (t01 < 0.625) { cr=(t01-0.375)*4; cg=1; cb=1-(t01-0.375)*4; }
+    else if (t01 < 0.875) { cr=1; cg=1-(t01-0.625)*4; cb=0; }
+    else                  { cr=1-(t01-0.875)*4; cg=0; cb=0; }
+    colors[i*3]=cr; colors[i*3+1]=cg; colors[i*3+2]=cb;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  const m = c3.modelSolid.material;
+  m.vertexColors = true; m.color.set(0xffffff); m.opacity = 0.9; m.needsUpdate = true;
+}
+
+function restoreModelMaterial() {
+  const c3 = threeCtx;
+  if (!c3 || !c3.modelSolid) return;
+  const m = c3.modelSolid.material;
+  m.vertexColors = false; m.color.setHex(0x4a7090);
+  m.opacity = c3.modelSelected ? 0.68 : 0.42; m.needsUpdate = true;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MODEL IMPORT — .OBJ / .STL (native parsers, no extra CDN)
+// ─────────────────────────────────────────────────────────────────────────────
+function _parseOBJ(text) {
+  const rv = [], faces = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (line.startsWith('v ')) {
+      const p = line.split(/\s+/);
+      rv.push(+p[1], +p[2], +p[3]);
+    } else if (line.startsWith('f ')) {
+      const p  = line.split(/\s+/).slice(1);
+      const vi = p.map(s => { const n=parseInt(s); return n>0 ? n-1 : rv.length/3+n; });
+      for (let k=1; k<vi.length-1; k++) faces.push(vi[0], vi[k], vi[k+1]);
+    }
+  }
+  return { rv: new Float32Array(rv), faces: new Uint32Array(faces) };
+}
+
+function _parseSTL(buf) {
+  const dv = new DataView(buf);
+  const nBin = dv.getUint32(80, true);
+  if (buf.byteLength >= 84 + nBin*50) {
+    // Binary STL
+    const verts = new Float32Array(nBin*9);
+    let off = 84;
+    for (let i=0; i<nBin; i++) {
+      off += 12; // skip normal
+      for (let v=0; v<3; v++) {
+        verts[i*9+v*3]   = dv.getFloat32(off,   true);
+        verts[i*9+v*3+1] = dv.getFloat32(off+4, true);
+        verts[i*9+v*3+2] = dv.getFloat32(off+8, true);
+        off += 12;
+      }
+      off += 2; // attr byte count
+    }
+    return { rv: verts, faces: null };
+  }
+  // ASCII STL
+  const text = new TextDecoder().decode(new Uint8Array(buf));
+  const verts = [];
+  const re = /vertex\s+([\d.eE+\-]+)\s+([\d.eE+\-]+)\s+([\d.eE+\-]+)/g;
+  let m;
+  while ((m=re.exec(text))!==null) verts.push(+m[1], +m[2], +m[3]);
+  return { rv: new Float32Array(verts), faces: null };
+}
+
+function _buildModelGeo(rv, faces) {
+  let pos;
+  if (faces && faces.length) {
+    pos = new Float32Array(faces.length*3);
+    for (let i=0; i<faces.length; i++) {
+      const vi=faces[i];
+      pos[i*3]=rv[vi*3]; pos[i*3+1]=rv[vi*3+1]; pos[i*3+2]=rv[vi*3+2];
+    }
+  } else {
+    pos = rv;
+  }
+  if (pos.length < 9) throw new Error('No geometry found in file');
+  const nTri = (pos.length/9)|0;
+  if (nTri > 600000) throw new Error(`${nTri.toLocaleString()} triangles — simplify to < 600k first`);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos.slice(), 3));
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  const bb = geo.boundingBox;
+  geo.translate(-(bb.min.x+bb.max.x)/2, -(bb.min.y+bb.max.y)/2, -(bb.min.z+bb.max.z)/2);
+  const maxDim = Math.max(bb.max.x-bb.min.x, bb.max.y-bb.min.y, bb.max.z-bb.min.z) || 1;
+  const sc = (1.56*0.80)/maxDim;
+  geo.scale(sc, sc, sc);
+  return { geo, nTri };
+}
+
+async function importModel(file) {
+  if (!file) return;
+  window._uploadedSTL = file; // keep raw File so it can be POSTed to /foam/model
+  const name = file.name.toLowerCase();
+  document.getElementById('modelInfo').textContent = 'Loading…';
+  document.getElementById('modelInfoRow').style.display = '';
+  try {
+    let rv, faces;
+    if      (name.endsWith('.obj')) ({ rv, faces } = _parseOBJ(await file.text()));
+    else if (name.endsWith('.stl')) ({ rv, faces } = _parseSTL(await file.arrayBuffer()));
+    else throw new Error('Use .obj or .stl');
+    const { geo, nTri } = _buildModelGeo(rv, faces);
+    _placeModel(geo, file.name, nTri);
+  } catch(e) {
+    document.getElementById('modelInfo').textContent = '❌ ' + e.message;
+  }
+}
+
+function _placeModel(geo, filename, nTri) {
+  if (!threeCtx) return;
+  const c3 = threeCtx;
+  if (c3.modelSolid) {
+    c3.scene.remove(c3.modelSolid);
+    if (c3.modelWire) c3.scene.remove(c3.modelWire);
+    c3.modelSolid.geometry.dispose();
+    c3.modelSolid.material.dispose();
+    if (c3.modelWire) c3.modelWire.material.dispose();
+  }
+  c3.modelSolid = new THREE.Mesh(geo, new THREE.MeshPhongMaterial({
+    color: 0x4a7090, emissive: new THREE.Color(0x081828),
+    transparent: true, opacity: 0.42, side: THREE.DoubleSide,
+  }));
+  c3.modelWire = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+    color: 0x38bdf8, wireframe: true, transparent: true, opacity: 0.55,
+  }));
+  c3.scene.add(c3.modelSolid);
+  c3.scene.add(c3.modelWire);
+  c3.modelGeo = geo;
+  c3.modelWireOnly = false;
+  // Voxelize so particles flow around it (still or spinning).
+  try { c3.occ = _buildObstacleField(geo); } catch (e) { c3.occ = null; }
+  // Physical geometry (tip radius, wetted/frontal area) for the aero readouts.
+  try { c3.modelPhys = _computeModelPhysics(geo); } catch (e) { c3.modelPhys = null; }
+  refreshAero();
+
+  const short = filename.length > 24 ? filename.slice(0,21)+'…' : filename;
+  document.getElementById('modelInfo').textContent  = short + '  ·  ' + nTri.toLocaleString() + ' tri';
+  document.getElementById('mWireBtn').textContent   = 'WIRE';
+  document.getElementById('mWireBtnR').textContent  = 'WIRE';
+  document.getElementById('modelInfoRowR').style.display = '';
+  document.getElementById('rMT').textContent        = nTri.toLocaleString();
+  document.getElementById('rML').textContent        = short;
+  document.getElementById('rML').className          = 'inst-val ok';
+
+  // Show colormap, hint, and CFD panels in MODEL tab
+  const cmp = document.getElementById('colorModePanel');
+  const hint = document.getElementById('modelSelectHint');
+  const cfdP = document.getElementById('cfdPanel');
+  if (cmp)  cmp.style.display  = '';
+  if (hint) hint.style.display = '';
+  if (cfdP) cfdP.style.display = '';
+  const badge = document.getElementById('modelSelBadge');
+  if (badge) badge.style.display = 'none';
+
+  // Reset selection state
+  c3.modelSelected = false;
+
+  // Reset fan
+  fanMode = false;
+  document.getElementById('fanModeBtn').textContent = 'FAN OFF';
+  document.getElementById('fanModeBtn').classList.remove('active');
+  document.getElementById('fanDirBtn').textContent  = '↺ CCW';
+  fanCW = false;
+  syncRpmDisplays();
+  updateFanTip();
+}
+
+function clearModel() {
+  if (!threeCtx || !threeCtx.modelSolid) return;
+  const c3 = threeCtx;
+  c3.scene.remove(c3.modelSolid);
+  if (c3.modelWire) c3.scene.remove(c3.modelWire);
+  c3.modelSolid.geometry.dispose();
+  c3.modelSolid.material.dispose();
+  if (c3.modelWire) c3.modelWire.material.dispose();
+  c3.modelSolid = c3.modelWire = c3.modelGeo = null;
+  c3.occ = null;
+  c3.modelPhys = null;
+  c3.modelSelected = false;
+  refreshAero();
+  document.getElementById('modelInfoRow').style.display = 'none';
+  document.getElementById('modelInfoRowR').style.display = 'none';
+  document.getElementById('modelFile').value = '';
+  document.getElementById('rMT').textContent = '—';
+  document.getElementById('rML').textContent = 'none';
+  document.getElementById('rML').className   = 'inst-val dim';
+  // Hide selection controls and colormap panel
+  const badge = document.getElementById('modelSelBadge');
+  const cmp   = document.getElementById('colorModePanel');
+  if (badge) badge.style.display = 'none';
+  if (cmp)   cmp.style.display   = 'none';
+  const cfdP2 = document.getElementById('cfdPanel');
+  if (cfdP2) cfdP2.style.display = 'none';
+  document.getElementById('cfdResults').style.display  = 'none';
+  document.getElementById('cfdProgress').style.display = 'none';
+  _cfdReset();
+  fanMode = false;
+  document.getElementById('fanModeBtn').textContent = 'FAN OFF';
+  document.getElementById('fanModeBtn').classList.remove('active');
+  const mBtn = document.getElementById('mFanBtn');
+  if (mBtn) { mBtn.textContent = '▶ START'; mBtn.classList.remove('active'); }
+  updateFanTip();
+}
+
+function toggleModelWire() {
+  if (!threeCtx || !threeCtx.modelSolid) return;
+  threeCtx.modelWireOnly = !threeCtx.modelWireOnly;
+  threeCtx.modelSolid.visible = !threeCtx.modelWireOnly;
+  const label = threeCtx.modelWireOnly ? 'SOLID' : 'WIRE';
+  const active = threeCtx.modelWireOnly;
+  document.getElementById('mWireBtn').textContent  = label;
+  document.getElementById('mWireBtnR').textContent = label;
+  document.getElementById('mWireBtn').classList.toggle('active', active);
+  document.getElementById('mWireBtnR').classList.toggle('active', active);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// RESIZE
+// ─────────────────────────────────────────────────────────────────────────────
+window.addEventListener('resize', () => {
+  if (!threeCtx) return;
+  const v3d = document.getElementById('view3d');
+  const W3  = v3d.clientWidth, H3 = v3d.clientHeight;
+  threeCtx.renderer.setSize(W3, H3);
+  threeCtx.camera.aspect = W3/H3;
+  threeCtx.camera.updateProjectionMatrix();
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// UI — Sidebar collapse, accordion, right panel tabs, slider fills
+// ─────────────────────────────────────────────────────────────────────────────
+function toggleSidebar() {
+  const layout = document.getElementById('layout');
+  const toggle = document.getElementById('sidebarToggle');
+  const collapsed = layout.classList.toggle('collapsed');
+  toggle.textContent = collapsed ? '»' : '«';
+  // Re-fit Three.js canvas after CSS transition settles
+  setTimeout(() => window.dispatchEvent(new Event('resize')), 210);
+}
+
+function toggleAcc(header) {
+  const body = header.nextElementSibling;
+  const open  = header.classList.toggle('open');
+  body.classList.toggle('open', open);
+}
+
+function showRTab(name, tab) {
+  document.querySelectorAll('.rtab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.rtab-panel').forEach(p => p.classList.remove('active'));
+  tab.classList.add('active');
+  document.getElementById('rtab-' + name).classList.add('active');
+}
+
+function updateSliderFill(el) {
+  const pct = ((+el.value - +el.min) / (+el.max - +el.min) * 100).toFixed(1);
+  el.style.setProperty('--pct', pct + '%');
+}
+
+function initSliderFills() {
+  document.querySelectorAll('input[type=range].filled').forEach(updateSliderFill);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CFD ANALYSIS — Euler analytical + MRFSimpleFoam
+// ─────────────────────────────────────────────────────────────────────────────
+let _cfdJobId     = null;
+let _cfdPollTimer = null;
+let _lastEuler    = null;   // cache for turbulence colormap
+
+function _cfdFluid()  { return document.getElementById('cfdFluid').value; }
+function _cfdDFan() {
+  // Estimate impeller diameter from model bounding box if loaded
+  if (threeCtx && threeCtx.modelGeo) {
+    const bb = new THREE.Box3().setFromBufferAttribute(threeCtx.modelGeo.attributes.position);
+    const sz = bb.getSize(new THREE.Vector3());
+    // Largest dimension in X-Z plane = outer diameter
+    return Math.max(sz.x, sz.z, 0.10);
+  }
+  return 0.30; // default 30cm
+}
+
+// ── Euler instant estimate ─────────────────────────────────────────────────
+async function runEulerEstimate() {
+  const btn = document.getElementById('btnEstimate');
+  btn.textContent = '…'; btn.disabled = true;
+  try {
+    const body = {
+      rpm: fanRPM, D_fan: _cfdDFan(), fluid: _cfdFluid(),
+      beta2: 25, phi2: 0.18, eta_h: 0.82,
+    };
+    const resp = await fetch('/euler/fan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) throw new Error(await resp.text());
+    const data = await resp.json();
+    _lastEuler = data;
+    _showCFDResults(data, 'EULER ESTIMATE');
+  } catch(e) {
+    alert('Estimate error: ' + e.message);
+  } finally {
+    btn.textContent = '⚡ ESTIMATE'; btn.disabled = false;
+  }
+}
+
+// ── MRFSimpleFoam CFD run ──────────────────────────────────────────────────
+async function runFanCFD() {
+  if (_cfdJobId) return;
+  const btn = document.getElementById('btnCFD');
+  btn.textContent = 'QUEUED…'; btn.disabled = true;
+  document.getElementById('cfdProgress').style.display = '';
+  document.getElementById('cfdResults').style.display = 'none';
+
+  try {
+    const body = { rpm: fanRPM, D_fan: _cfdDFan(), fluid: _cfdFluid() };
+    const resp = await fetch('/foam/fan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) {
+      const txt = await resp.text();
+      throw new Error(resp.status === 429 ? 'Another CFD job is running — wait and retry.' : txt);
+    }
+    const { job_id } = await resp.json();
+    _cfdJobId = job_id;
+    btn.textContent = 'RUNNING…';
+    _pollCFD();
+  } catch(e) {
+    alert('CFD launch error: ' + e.message);
+    _cfdReset();
+  }
+}
+
+function _pollCFD() {
+  if (!_cfdJobId) return;
+  _cfdPollTimer = setTimeout(async () => {
+    try {
+      const resp = await fetch(`/foam/fan/${_cfdJobId}`);
+      const st = await resp.json();
+      document.getElementById('cfdStage').textContent = st.stage || '—';
+      document.getElementById('cfdPct').textContent   = (st.progress || 0) + '%';
+      document.getElementById('cfdBar').style.width   = (st.progress || 0) + '%';
+
+      if (st.status === 'done') {
+        // Fetch field results
+        const fr = await fetch(`/foam/fan/${_cfdJobId}/fields`);
+        const fields = await fr.json();
+        _lastEuler = null; // clear cache
+        _showCFDResults(fields, 'MRFSimpleFoam CFD');
+        _cfdReset();
+      } else if (st.status === 'error') {
+        alert('CFD error: ' + (st.detail || 'unknown'));
+        _cfdReset();
+      } else {
+        _pollCFD(); // keep polling
+      }
+    } catch(e) {
+      _pollCFD(); // retry on transient network error
+    }
+  }, 3000);
+}
+
+function _cfdReset() {
+  _cfdJobId = null;
+  clearTimeout(_cfdPollTimer);
+  const btn = document.getElementById('btnCFD');
+  btn.textContent = '▶ RUN CFD'; btn.disabled = false;
+}
+
+// ── RUN CFD button router: real OpenFOAM model run when an STL is loaded ──
+function runCFD() {
+  if (window._uploadedSTL && /\.stl$/i.test(window._uploadedSTL.name)) return runModelCFD();
+  return runFanCFD();
+}
+
+// ── OpenFOAM run against the uploaded STL model (/foam/model) ─────────────
+let _modelCfdJobId     = null;
+let _modelCfdPollTimer = null;
+
+async function runModelCFD() {
+  if (_modelCfdJobId) return;
+  if (!window._uploadedSTL || !/\.stl$/i.test(window._uploadedSTL.name)) {
+    alert("Import an .STL model first (CFD needs STL).");
+    return;
+  }
+  const btn = document.getElementById('btnCFD');
+  btn.textContent = 'QUEUED…'; btn.disabled = true;
+  document.getElementById('cfdProgress').style.display = '';
+  document.getElementById('cfdResults').style.display = 'none';
+
+  try {
+    const fd = new FormData();
+    fd.append('stl', window._uploadedSTL);
+    fd.append('rpm', fanRPM);
+    fd.append('tempC', (window.airTempC ?? 20));
+    fd.append('fluid', _cfdFluid());
+    const resp = await fetch('/foam/model', { method: 'POST', body: fd });
+    if (!resp.ok) {
+      const txt = await resp.text();
+      throw new Error(resp.status === 429 ? 'Another CFD job is running — wait and retry.' : txt);
+    }
+    const { job_id } = await resp.json();
+    _modelCfdJobId = job_id;
+    btn.textContent = 'RUNNING…';
+    _pollModelCFD();
+  } catch(e) {
+    alert('CFD launch error: ' + e.message);
+    _modelCfdReset();
+  }
+}
+
+function _pollModelCFD() {
+  if (!_modelCfdJobId) return;
+  _modelCfdPollTimer = setTimeout(async () => {
+    try {
+      const resp = await fetch(`/foam/model/${_modelCfdJobId}`);
+      const st = await resp.json();
+      document.getElementById('cfdStage').textContent = st.stage || '—';
+      document.getElementById('cfdPct').textContent   = (st.progress || 0) + '%';
+      document.getElementById('cfdBar').style.width   = (st.progress || 0) + '%';
+
+      if (st.status === 'done') {
+        const fr = await fetch(`/foam/model/${_modelCfdJobId}/fields`);
+        const fields = await fr.json();
+        _lastEuler = null; // clear cache
+        _showModelCFDResults(fields);
+        _modelCfdReset();
+      } else if (st.status === 'error') {
+        alert('CFD error: ' + (st.detail || 'unknown'));
+        _modelCfdReset();
+      } else {
+        _pollModelCFD(); // keep polling
+      }
+    } catch(e) {
+      _pollModelCFD(); // retry on transient network error
+    }
+  }, 1500);
+}
+
+function _modelCfdReset() {
+  _modelCfdJobId = null;
+  clearTimeout(_modelCfdPollTimer);
+  const btn = document.getElementById('btnCFD');
+  btn.textContent = '▶ RUN CFD'; btn.disabled = false;
+}
+
+// ── Render /foam/model/{id}/fields results into the existing readout panel ─
+function _showModelCFDResults(data) {
+  document.getElementById('cfdProgress').style.display = 'none';
+  document.getElementById('cfdResults').style.display  = '';
+  document.getElementById('cfdResultSrc').textContent  = data.source || 'OpenFOAM (model)';
+
+  const dP    = data.dP_Pa ?? 0;
+  const dPkPa = dP / 1000;
+  const Q     = data.Q_m3s ?? 0;
+  const Qh    = Q * 3600;
+  const Pow   = data.power_W ?? 0;
+
+  document.getElementById('cfdDP').textContent  = dPkPa.toFixed(2) + ' kPa (' + Math.round(dP) + ' Pa)';
+  document.getElementById('cfdQ').textContent   = Q.toFixed(4) + ' m³/s (' + Qh.toFixed(1) + ' m³/h)';
+  document.getElementById('cfdPow').textContent = (Pow / 1000).toFixed(2) + ' kW';
+}
+
+// ── Render results into panel ──────────────────────────────────────────────
+function _showCFDResults(data, source) {
+  document.getElementById('cfdProgress').style.display = 'none';
+  document.getElementById('cfdResults').style.display  = '';
+  document.getElementById('cfdResultSrc').textContent  = source;
+
+  const dP    = data.dP_Pa   ?? 0;
+  const dPkPa = data.dP_kPa  ?? (dP / 1000);
+  const Q     = data.Q_m3s   ?? data.Q_m3s;
+  const Qh    = data.Q_m3h   ?? (Q * 3600);
+  const Utip  = data.U_tip_mps ?? 0;
+  const Ma    = data.Ma_tip  ?? 0;
+  const Pow   = data.P_shaft_kW ?? 0;
+  const eta   = data.eta_total ?? 0;
+  const TI    = data.TI_tip_pct ?? 0;
+  const dT    = data.dT_is_K   ?? 0;
+
+  document.getElementById('cfdDP').textContent  = dPkPa.toFixed(2) + ' kPa (' + Math.round(dP) + ' Pa)';
+  document.getElementById('cfdQ').textContent   = (Q ?? 0).toFixed(4) + ' m³/s (' + (Qh ?? 0).toFixed(1) + ' m³/h)';
+  document.getElementById('cfdUtip').textContent = Utip.toFixed(1) + ' m/s';
+  document.getElementById('cfdMa').textContent  = 'Ma ' + Ma.toFixed(4);
+  document.getElementById('cfdPow').textContent  = Pow.toFixed(2) + ' kW';
+  document.getElementById('cfdEta').textContent  = (eta * 100).toFixed(1) + ' %';
+  document.getElementById('cfdTI').textContent   = TI.toFixed(1) + ' %';
+  document.getElementById('cfdDT').textContent   = dT.toFixed(1) + ' K';
+
+  // Draw fan curve
+  if (data.fan_curve && data.fan_curve.length) _drawFanCurve(data);
+
+  // Auto-apply turbulence colormap to model surface
+  if (data.turb_profile) applyTurbulenceToModel(data.turb_profile);
+}
+
+function _drawFanCurve(data) {
+  const svg = document.getElementById('fanCurveSvg');
+  const W = 230, H = 80, pad = { l: 14, r: 10, t: 8, b: 14 };
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+
+  const fc = data.fan_curve || [];
+  const sc = data.system_curve || [];
+  if (!fc.length) return;
+
+  const Qmax  = Math.max(...fc.map(p => p.Q_m3s), 1e-9);
+  const dPmax = Math.max(...fc.map(p => p.dP_Pa), 1);
+
+  function toSVG(Q, dP) {
+    return [
+      pad.l + (Q / Qmax) * pw,
+      pad.t + ph - (dP / dPmax) * ph,
+    ];
+  }
+
+  const fanPts = fc.map(p => toSVG(p.Q_m3s, p.dP_Pa).join(',')).join(' ');
+  document.getElementById('fanCurveLine').setAttribute('points', fanPts);
+
+  if (sc.length) {
+    const sysPts = sc.map(p => toSVG(p.Q_m3s, p.dP_Pa).join(',')).join(' ');
+    document.getElementById('sysCurveLine').setAttribute('points', sysPts);
+  }
+
+  // Design point (intersection: fan Q_design, fan dP_design)
+  if (data.Q_m3s !== undefined && data.dP_Pa !== undefined) {
+    const [dpx, dpy] = toSVG(data.Q_m3s, data.dP_Pa);
+    const dp = document.getElementById('fanDesignPt');
+    dp.setAttribute('cx', dpx); dp.setAttribute('cy', dpy); dp.setAttribute('r', 3);
+  }
+}
+
+// ── Apply turbulence colormap to imported model surfaces ──────────────────
+function applyTurbulenceToModel(profile) {
+  if (!threeCtx || !threeCtx.modelSolid) return;
+  if (!profile && _lastEuler) profile = _lastEuler.turb_profile;
+  if (!profile) return;
+
+  const geo    = threeCtx.modelGeo;
+  const posArr = geo.attributes.position;
+  const n      = posArr.count;
+
+  // Build a lookup: r_norm → TI (interpolate the profile table)
+  function lookupTI(r) {
+    for (let i = 1; i < profile.length; i++) {
+      if (r <= profile[i].r_norm) {
+        const t = (r - profile[i-1].r_norm) / (profile[i].r_norm - profile[i-1].r_norm);
+        return profile[i-1].TI + t * (profile[i].TI - profile[i-1].TI);
+      }
+    }
+    return profile[profile.length - 1].TI;
+  }
+
+  // Get fan diameter for normalization
+  const D = _cfdDFan();
+  const R = D / 2;
+
+  const colors = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const px = posArr.getX(i), pz = posArr.getZ(i);
+    const r = Math.sqrt(px*px + pz*pz);
+    const r_norm = Math.min(1.0, r / Math.max(R, 0.001));
+    const ti = lookupTI(r_norm);
+    // Jet colormap: TI_max ≈ 0.25 maps to red
+    const t01 = Math.min(1, ti / 0.25);
+    let cr, cg, cb;
+    if      (t01 < 0.125) { cr=0; cg=0; cb=0.5+t01*4; }
+    else if (t01 < 0.375) { cr=0; cg=(t01-0.125)*4; cb=1; }
+    else if (t01 < 0.625) { cr=(t01-0.375)*4; cg=1; cb=1-(t01-0.375)*4; }
+    else if (t01 < 0.875) { cr=1; cg=1-(t01-0.625)*4; cb=0; }
+    else                  { cr=1-(t01-0.875)*4; cg=0; cb=0; }
+    colors[i*3]=cr; colors[i*3+1]=cg; colors[i*3+2]=cb;
+  }
+
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  threeCtx.modelSolid.material.vertexColors = true;
+  threeCtx.modelSolid.material.color.set(0xffffff);
+  threeCtx.modelSolid.material.opacity = 0.75;
+  threeCtx.modelSolid.material.needsUpdate = true;
+  // Inform user
+  document.getElementById('cmVort').click(); // switch particle view to vorticity
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BOOT
+// ─────────────────────────────────────────────────────────────────────────────
+_init3D(document.getElementById('view3d'));
+initSliderFills();
+refreshAero();
+refreshReadouts();
+updateFanTip();
+loop();
+</script>
+</body>
+</html>

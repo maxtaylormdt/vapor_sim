@@ -11,7 +11,6 @@ parse_model_results() — extracts ΔP, Q, torque/power, Re, and a 2-D midplane
 """
 import json
 import logging
-import math
 import os
 import re
 import subprocess
@@ -23,6 +22,7 @@ from of_fan_runner import (
     _latest_time_dir,
     _read_foam_scalar,
     _read_foam_vector_mag,
+    _read_foam_vector_component,
 )
 
 log = logging.getLogger(__name__)
@@ -148,6 +148,18 @@ def run_model_case(case_dir: str, cores: int = None, layers: bool = True,
                ["reconstructPar", "-latestTime", "-case", case_dir],
                case_dir, env, "reconstructPar.log", MESH_TIMEOUT)
 
+    pct("Writing cell centres…", 94)
+    # Best-effort: needed for a real spatial fields_2d midplane slice. If it
+    # fails, parse_model_results() falls back to fields_2d=None with a
+    # warning rather than fabricating a scrambled grid.
+    try:
+        _run_step("writeCellCentres",
+                   ["postProcess", "-func", "writeCellCentres", "-latestTime",
+                    "-case", case_dir],
+                   case_dir, env, "writeCellCentres.log", MESH_TIMEOUT)
+    except RuntimeError as e:
+        log.warning(f"[model-cfd] writeCellCentres failed (non-fatal): {e}")
+
     pct("Parsing CFD results…", 95)
 
 
@@ -201,6 +213,22 @@ def _find_function_object_log(case_dir: str, name: str) -> str:
 
 
 def _read_last_dat_row(path: str) -> list:
+    """Parse the last data row of an OpenFOAM function-object .dat file into
+    a flat list of floats.
+
+    OpenFOAM 2406's `forces` function object writes moment.dat / force.dat
+    rows as plain whitespace-separated scalars (NOT parenthesised vector
+    groups), e.g.:
+
+        # Time    total_x total_y total_z  pressure_x pressure_y pressure_z  viscous_x viscous_y viscous_z
+        100       -1.76e-06 -2.77e-06 -7.36e-05  ...
+
+    Some OpenFOAM configurations/versions DO wrap vector components in
+    parentheses, e.g. `100  (0 0 1.234) (0 0 1.1)`. Strip any parentheses
+    before splitting so both forms parse safely — this also makes the
+    parser robust to malformed/partial tokens instead of raising
+    ValueError on a str.split() token like "(0" or "1.234)".
+    """
     if not path or not os.path.exists(path):
         return []
     last = None
@@ -212,13 +240,25 @@ def _read_last_dat_row(path: str) -> list:
             last = line
     if last is None:
         return []
-    return [float(x) for x in last.split()]
+    cleaned = last.replace("(", " ").replace(")", " ")
+    tokens = re.findall(r'[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?', cleaned)
+    return [float(x) for x in tokens]
 
 
 def _read_forces_moment_z(case_dir: str) -> float:
     """Read postProcessing/forces/*/moment.dat (or force.dat with moment
     columns, depending on OpenFOAM version) and return the Z-component of the
-    total moment at the latest time."""
+    total moment at the latest time.
+
+    Confirmed real OpenFOAM 2406 moment.dat column layout (see
+    task-7-report.md "Fix pass" section for the captured sample):
+
+        # Time  total_x total_y total_z  pressure_x pressure_y pressure_z  viscous_x viscous_y viscous_z
+
+    i.e. after Time, the FIRST group of 3 values is the TOTAL moment
+    (Mx, My, Mz) — so Mz is simply row[3] (index 2 of the post-Time
+    values), not a sum over every 3rd column.
+    """
     base = os.path.join(case_dir, "postProcessing", "forces")
     if not os.path.isdir(base):
         return 0.0
@@ -227,8 +267,6 @@ def _read_forces_moment_z(case_dir: str) -> float:
         return 0.0
     d = os.path.join(base, subs[-1])
 
-    # Modern OpenFOAM (forces function object) writes moment.dat with columns:
-    # Time  (Mx My Mz)_pressure  (Mx My Mz)_viscous  (Mx My Mz)_porous  (total...)
     for fname in ("moment.dat", "force.dat"):
         path = os.path.join(d, fname)
         if not os.path.exists(path):
@@ -236,14 +274,10 @@ def _read_forces_moment_z(case_dir: str) -> float:
         row = _read_last_dat_row(path)
         if not row:
             continue
-        # row[0] = Time, remaining columns are groups of 3 (x,y,z) tuples of
-        # parenthesised vectors flattened by whitespace split — Mz total is
-        # the sum of the z-components of each vector group. Sum every 3rd
-        # value starting at index 3 (skip Time; group triplets are (x y z)).
+        # row[0] = Time, row[1:4] = total (x, y, z) — Mz total is row[3].
         vals = row[1:]
-        z_components = vals[2::3]
-        if z_components:
-            return float(sum(z_components))
+        if len(vals) >= 3:
+            return float(vals[2])
     return 0.0
 
 
@@ -263,6 +297,7 @@ def parse_model_results(case_dir: str) -> dict:
     mu    = meta.get("mu", 1.8e-5)
     omega = meta.get("omega", 0.0)
     R_fan = meta.get("R_fan", 0.1)
+    z_mid = meta.get("z_mid", 0.0)
 
     warnings = []
     tdir = _latest_time_dir(case_dir)
@@ -317,7 +352,7 @@ def parse_model_results(case_dir: str) -> dict:
     Re = rho * U_tip * D / mu if mu else 0.0
 
     # ── 2-D midplane field slice (reuse of_fan_runner's field-reading utils) ──
-    fields_2d = _build_fields_2d(tdir, warnings)
+    fields_2d = _build_fields_2d(tdir, z_mid, R_fan, warnings)
 
     return {
         "dP_Pa":     round(dP_Pa, 3),
@@ -331,41 +366,87 @@ def parse_model_results(case_dir: str) -> dict:
     }
 
 
-def _build_fields_2d(tdir: str, warnings: list) -> dict:
-    """Build a normalized midplane (z = z_mid) slice of p / U for the client
-    visualizer, reusing of_fan_runner's field-array readers. Because the
-    snappyHexMesh case is an unstructured mesh (not a structured block), we
-    cannot reindex cells into a regular (nx, ny) grid the way the blockMesh
-    fan case does — instead we bin the raw internalField values into a
-    coarse 2-D histogram over cell index, giving a lightweight, best-effort
-    2-D field summary for the UI without needing mesh cell centers."""
+def _build_fields_2d(tdir: str, z_mid: float, R_fan: float, warnings: list,
+                      nx: int = 48, ny: int = 48) -> dict:
+    """Build a genuine z ≈ z_mid midplane slice of p / U for the client
+    visualizer.
+
+    The snappyHexMesh case is an unstructured mesh — cell ordering in the
+    internalField list has NO relation to physical space, so directly
+    reshaping a flat cell array into a (nx, ny) grid (the old behaviour)
+    produced a scrambled, meaningless image. Instead we need the actual
+    mesh cell centres (written by `postProcess -func writeCellCentres`,
+    which run_model_case() invokes after reconstructPar and stores as the
+    volVectorField `C` in the latest time directory), select the subset of
+    cells whose z-centre falls within a thin band around meta["z_mid"], and
+    rasterize their (x, y) positions + field values into a regular grid via
+    a simple binned scatter (nearest-cell-per-bin, last-write-wins).
+
+    If cell centres are unavailable for any reason (e.g. writeCellCentres
+    was skipped/failed) we return None and append a warning — we do NOT
+    fall back to a scrambled non-spatial grid.
+    """
     p_path = os.path.join(tdir, "p")
     U_path = os.path.join(tdir, "U")
+    C_path = os.path.join(tdir, "C")
 
     if not os.path.exists(p_path) or not os.path.exists(U_path):
         warnings.append("Missing p/U fields in latest time dir — no fields_2d")
         return None
 
+    if not os.path.exists(C_path):
+        warnings.append("fields_2d unavailable")
+        return None
+
+    Cx = _read_foam_vector_component(C_path, 0)
+    Cy = _read_foam_vector_component(C_path, 1)
+    Cz = _read_foam_vector_component(C_path, 2)
     p_arr = _read_foam_scalar(p_path)
     U_arr = _read_foam_vector_mag(U_path)
 
-    n = min(len(p_arr), len(U_arr))
+    n = min(len(Cx), len(Cy), len(Cz), len(p_arr), len(U_arr))
     if n < 1:
-        warnings.append("Empty p/U fields — no fields_2d")
+        warnings.append("fields_2d unavailable")
         return None
 
-    nx = ny = max(1, int(math.sqrt(n)))
-    total = nx * ny
+    Cx, Cy, Cz = Cx[:n], Cy[:n], Cz[:n]
+    p_arr, U_arr = p_arr[:n], U_arr[:n]
 
-    def to_grid(arr):
-        arr = np.asarray(arr[:n])
-        if len(arr) < total:
-            arr = np.pad(arr, (0, total - len(arr)),
-                         constant_values=arr[-1] if len(arr) else 0.0)
-        return arr[:total].reshape(ny, nx)
+    # Thin band around the midplane — half-width scaled to the fan radius
+    # (falls back to a small absolute value if R_fan is degenerate).
+    band = max(0.05 * R_fan, 1e-4)
+    mask = np.abs(Cz - z_mid) <= band
+    if not np.any(mask):
+        # widen the band once if nothing fell inside (e.g. sparse mesh)
+        band *= 4
+        mask = np.abs(Cz - z_mid) <= band
+    if not np.any(mask):
+        warnings.append("fields_2d unavailable")
+        return None
 
-    p_grid = to_grid(p_arr)
-    U_grid = to_grid(U_arr)
+    x = Cx[mask]
+    y = Cy[mask]
+    p_vals = p_arr[mask]
+    U_vals = U_arr[mask]
+
+    x_min, x_max = float(x.min()), float(x.max())
+    y_min, y_max = float(y.min()), float(y.max())
+    x_rng = x_max - x_min if x_max > x_min else 1e-9
+    y_rng = y_max - y_min if y_max > y_min else 1e-9
+
+    ix = np.clip(((x - x_min) / x_rng * (nx - 1)).astype(int), 0, nx - 1)
+    iy = np.clip(((y - y_min) / y_rng * (ny - 1)).astype(int), 0, ny - 1)
+
+    p_grid = np.full((ny, nx), np.nan)
+    U_grid = np.full((ny, nx), np.nan)
+    p_grid[iy, ix] = p_vals
+    U_grid[iy, ix] = U_vals
+
+    # fill any un-hit bins with the slice mean so the grid has no gaps
+    p_fill = float(np.nanmean(p_vals)) if p_vals.size else 0.0
+    U_fill = float(np.nanmean(U_vals)) if U_vals.size else 0.0
+    p_grid = np.nan_to_num(p_grid, nan=p_fill)
+    U_grid = np.nan_to_num(U_grid, nan=U_fill)
 
     p_min, p_max = float(p_grid.min()), float(p_grid.max())
     U_min, U_max = float(U_grid.min()), float(U_grid.max())

@@ -23,7 +23,10 @@ def fluid_properties(fluid: str, temp_c: float, p_pa: float = 101325.0) -> dict:
         return air_properties(temp_c, p_pa)
     f = FLUIDS.get(fluid, FLUIDS["air"])
     T = temp_c + 273.15
-    T_ref = f.get("T_ref", 278.15)
+    if "T_ref" not in f:
+        raise ValueError(f"fluid '{fluid}' is missing required 'T_ref'")
+    T_ref = f["T_ref"]
     rho = f["rho"] * (T_ref / T)      # ideal-gas density scaling from DB reference
+    # Refrigerant vapours use constant DB viscosity (no Sutherland model).
     mu  = f["mu"]
     return {"rho": rho, "mu": mu, "nu": mu / rho}

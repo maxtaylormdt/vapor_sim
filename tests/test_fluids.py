@@ -13,3 +13,9 @@ def test_air_density_drops_with_temperature():
 def test_fluid_properties_dispatch():
     assert "rho" in fluid_properties("air", 20.0)
     assert set(FLUIDS) >= {"air", "r134a_vap", "r410a_vap"}
+
+def test_refrigerant_density_scales_and_mu_constant():
+    cold = fluid_properties("r134a_vap", 0.0)
+    hot  = fluid_properties("r134a_vap", 40.0)
+    assert cold["rho"] > hot["rho"]      # ideal-gas scaling
+    assert cold["mu"] == hot["mu"]       # constant DB viscosity

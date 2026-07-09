@@ -168,13 +168,29 @@ def run_model_case(case_dir: str, cores: int = None, layers: bool = True,
 # ──────────────────────────────────────────────────────────────────────────────
 
 def _extract_area_average_series(log_path: str) -> list:
-    """Extract all areaAverage(p) values logged by surfaceFieldValue, in order."""
+    """CORRECTED fallback: extract areaAverage(<region>) of p values from the
+    raw solver log, in order.
+
+    Confirmed real OpenFOAM 2406 solver-log line format (captured in
+    container, see task-7-report.md "Final-review fix wave" section):
+
+        areaAverage(inlet) of p = 1.9506436
+        areaAverage(outlet) of p = 0
+
+    i.e. `areaAverage(<region>) of <field> = <value>` — NOT
+    `areaAverage(p) = <value>` (the previous, wrong pattern), which never
+    matched and silently produced dP_Pa = 0 on every real run.
+
+    This function is only used as a fallback when the dedicated
+    postProcessing/<name>/*/surfaceFieldValue.dat file (the primary source,
+    see _read_last_dat_row / parse_model_results) is unavailable.
+    """
     if not os.path.exists(log_path):
         return []
     with open(log_path) as f:
         content = f.read()
     vals = []
-    for m in re.finditer(r'areaAverage\(p\)\s*=\s*([\d.eE+\-]+)', content):
+    for m in re.finditer(r'areaAverage\([^)]+\)\s+of\s+p\s*=\s*([\d.eE+\-]+)', content):
         try:
             vals.append(float(m.group(1)))
         except ValueError:
@@ -183,12 +199,23 @@ def _extract_area_average_series(log_path: str) -> list:
 
 
 def _extract_sum_series(log_path: str, field: str) -> list:
+    """CORRECTED fallback: extract sum(<region>) of <field> values from the
+    raw solver log, in order.
+
+    Confirmed real OpenFOAM 2406 solver-log line format:
+
+        sum(outlet) of phi = 0.14768065
+
+    i.e. `sum(<region>) of <field> = <value>` — NOT `sum(phi) = <value>`
+    (the previous, wrong pattern).
+    """
     if not os.path.exists(log_path):
         return []
     with open(log_path) as f:
         content = f.read()
     vals = []
-    for m in re.finditer(rf'sum\({re.escape(field)}\)\s*=\s*([\d.eE+\-]+)', content):
+    for m in re.finditer(
+            rf'sum\([^)]+\)\s+of\s+{re.escape(field)}\s*=\s*([\d.eE+\-]+)', content):
         try:
             vals.append(float(m.group(1)))
         except ValueError:
@@ -196,10 +223,49 @@ def _extract_sum_series(log_path: str, field: str) -> list:
     return vals
 
 
+def _read_dat_value_series(path: str) -> list:
+    """Parse ALL data rows of a surfaceFieldValue.dat file (the PRIMARY
+    source for areaAverage(p)/sum(phi)) into a list of the single value
+    column (the column after Time).
+
+    Confirmed real OpenFOAM 2406 `surfaceFieldValue.dat` format (captured in
+    container, see task-7-report.md "Final-review fix wave" section):
+
+        # Region type : patch inlet
+        # Faces         : 1444
+        # Area          : 1.02400000e-01
+        # Scale factor  : 1.00000000e+00
+        # Time          	areaAverage(p)
+        1               	1.95064357e+00
+        2               	2.28618077e+00
+        ...
+
+    i.e. two whitespace/tab-separated columns per row: Time, then the single
+    scalar value (areaAverage(p) or sum(phi)) — no parentheses, no vector
+    groups. Reuses _read_last_dat_row's tokenizing approach but returns every
+    row's value (index 1, since index 0 is Time) rather than just the last.
+    """
+    if not path or not os.path.exists(path):
+        return []
+    vals = []
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            tokens = re.findall(r'[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?', line)
+            if len(tokens) >= 2:
+                try:
+                    vals.append(float(tokens[1]))
+                except ValueError:
+                    pass
+    return vals
+
+
 def _find_function_object_log(case_dir: str, name: str) -> str:
-    """Return the path to the newest postProcessing/<name>/*/<name>.dat-ish log,
-    falling back to the solver log itself (surfaceFieldValue writes areaAverage
-    values into the solver log with `log true;`)."""
+    """Return the path to the newest postProcessing/<name>/*/surfaceFieldValue.dat,
+    falling back to "" (caller falls back to the solver log itself, which
+    also carries these values inline via `log true;`)."""
     base = os.path.join(case_dir, "postProcessing", name)
     if os.path.isdir(base):
         # newest time subdirectory
@@ -311,18 +377,22 @@ def parse_model_results(case_dir: str) -> dict:
         }
 
     # ── Pressure rise: areaAverage(p) on inlet/outlet, kinematic → ×rho ──
-    inlet_log = os.path.join(case_dir, "simpleFoam.log")
-    p_in_series = _extract_area_average_series(
-        _find_function_object_log(case_dir, "pressureDrop_in") or inlet_log)
-    p_out_series = _extract_area_average_series(
-        _find_function_object_log(case_dir, "pressureDrop_out") or inlet_log)
+    # PRIMARY source: postProcessing/<name>/<time>/surfaceFieldValue.dat
+    # (confirmed real OF 2406 columnar format — Time <tab> value, see
+    # _read_dat_value_series docstring). SECONDARY/fallback: the raw solver
+    # log, using the CORRECTED pattern `areaAverage(<region>) of p = value`
+    # (the old `areaAverage(p) = value` pattern never matched real output).
+    solver_log = os.path.join(case_dir, "simpleFoam.log")
+
+    p_in_dat = _find_function_object_log(case_dir, "pressureDrop_in")
+    p_out_dat = _find_function_object_log(case_dir, "pressureDrop_out")
+    p_in_series = _read_dat_value_series(p_in_dat)
+    p_out_series = _read_dat_value_series(p_out_dat)
 
     if not p_in_series or not p_out_series:
-        # fall back: scan the solver log for both patches interleaved — the
-        # function-object log method above should normally find dedicated
-        # postProcessing dirs, but if not, try the raw solver log directly.
-        p_in_series = _extract_area_average_series(inlet_log)
-        p_out_series = _extract_area_average_series(inlet_log)
+        # fall back: scan the raw solver log with the corrected pattern.
+        p_in_series = _extract_area_average_series(solver_log)
+        p_out_series = _extract_area_average_series(solver_log)
 
     if p_in_series and p_out_series:
         p_in = p_in_series[-1]
@@ -333,8 +403,10 @@ def parse_model_results(case_dir: str) -> dict:
         dP_Pa = 0.0
 
     # ── Volumetric flow: sum(phi) on outlet ──
-    flux_log = _find_function_object_log(case_dir, "fluxOut") or inlet_log
-    phi_series = _extract_sum_series(flux_log, "phi")
+    flux_dat = _find_function_object_log(case_dir, "fluxOut")
+    phi_series = _read_dat_value_series(flux_dat)
+    if not phi_series:
+        phi_series = _extract_sum_series(solver_log, "phi")
     if phi_series:
         Q_m3s = abs(phi_series[-1])
     else:

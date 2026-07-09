@@ -2022,7 +2022,12 @@ function _showModelCFDResults(data, accuracy) {
   document.getElementById('cfdPow').textContent = (Pow / 1000).toFixed(2) + ' kW';
 
   const torqueEl = document.getElementById('cfdTorque');
-  if (torqueEl) torqueEl.textContent = (Torque ?? 0).toFixed(3) + ' N·m';
+  if (torqueEl) {
+    const torqueVal = Torque ?? 0;
+    torqueEl.textContent = Math.abs(torqueVal) < 0.01
+      ? (torqueVal * 1000).toFixed(2) + ' mN·m'
+      : torqueVal.toFixed(3) + ' N·m';
+  }
 
   const reEl = document.getElementById('cfdRe');
   if (reEl) reEl.textContent = Re != null ? Math.round(Re).toLocaleString() : '—';

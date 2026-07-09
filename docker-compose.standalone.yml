@@ -1,0 +1,15 @@
+# docker-compose.standalone.yml — run vapor_sim locally on your own PC.
+# Uses all available CPU/RAM; no auth (local single-user).
+services:
+  vapor-sim:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:7888:7888"
+    environment:
+      - VAPOR_USER=      # auth off for local use
+      - VAPOR_PASS=
+    volumes:
+      - ./_local_cases:/tmp/vapor_cases   # optional: inspect cases on the host

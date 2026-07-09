@@ -270,8 +270,7 @@ async def foam_model_run(rpm: float = Form(1200.0), tempC: float = Form(20.0),
 
     job_id   = str(uuid.uuid4())[:8]
     case_dir = os.path.join(tempfile.gettempdir(), f"vapmodel_{job_id}")
-    os.makedirs(case_dir, exist_ok=True)
-    stl_path = os.path.join(case_dir, "upload.stl")
+    stl_path = os.path.join(tempfile.gettempdir(), f"vapmodel_{job_id}_upload.stl")
     with open(stl_path, "wb") as f:
         f.write(await stl.read())
 
@@ -289,6 +288,7 @@ async def foam_model_run(rpm: float = Form(1200.0), tempC: float = Form(20.0),
                 run_model_case(case_dir, progress_cb=cb, layers=True)
             except Exception as e_fine:
                 cb("Fine mesh failed — retrying coarser…", 18)
+                shutil.rmtree(case_dir, ignore_errors=True)
                 generate_snappy_case(case_dir, stl_path, rpm, tempC, fluid, layers=False)
                 run_model_case(case_dir, progress_cb=cb, layers=False)
                 jobs[job_id]["accuracy"] = "reduced"
@@ -300,6 +300,8 @@ async def foam_model_run(rpm: float = Form(1200.0), tempC: float = Form(20.0),
             jobs[job_id].update(status="error", detail=str(e)[:1200])
         finally:
             _foam_sem.release()
+            if os.path.exists(stl_path):
+                os.remove(stl_path)
 
     threading.Thread(target=_run, daemon=True).start()
     return {"job_id": job_id}

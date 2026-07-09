@@ -582,7 +582,10 @@ input[type=range].filled.orange { background: linear-gradient(to right,
             <!-- Results -->
             <div id="cfdResults" style="display:none;margin-top:8px">
               <div class="inst-section">
-                <div class="inst-label" id="cfdResultSrc">Results</div>
+                <div class="inst-label">
+                  <span id="cfdResultSrc">Results</span>
+                  <span id="cfdAccBadge" style="display:none;margin-left:6px;padding:1px 6px;border-radius:3px;font-size:10px;font-weight:600;background:var(--orange);color:#1a1000;vertical-align:middle">⚠ reduced accuracy (coarse mesh)</span>
+                </div>
                 <div class="inst-row">
                   <span class="inst-key">ΔP (Fan Rise)</span>
                   <span class="inst-val" id="cfdDP">—</span>
@@ -602,6 +605,14 @@ input[type=range].filled.orange { background: linear-gradient(to right,
                 <div class="inst-row">
                   <span class="inst-key">P Shaft (est.)</span>
                   <span class="inst-val hot" id="cfdPow">—</span>
+                </div>
+                <div class="inst-row">
+                  <span class="inst-key">Torque (N·m)</span>
+                  <span class="inst-val" id="cfdTorque">—</span>
+                </div>
+                <div class="inst-row">
+                  <span class="inst-key">Reynolds</span>
+                  <span class="inst-val dim" id="cfdRe">—</span>
                 </div>
                 <div class="inst-row">
                   <span class="inst-key">η Total</span>
@@ -1970,7 +1981,7 @@ function _pollModelCFD() {
         const fr = await fetch(`/foam/model/${_modelCfdJobId}/fields`);
         const fields = await fr.json();
         _lastEuler = null; // clear cache
-        _showModelCFDResults(fields);
+        _showModelCFDResults(fields, st.accuracy);
         _modelCfdReset();
       } else if (st.status === 'error') {
         alert('CFD error: ' + (st.detail || 'unknown'));
@@ -1992,20 +2003,32 @@ function _modelCfdReset() {
 }
 
 // ── Render /foam/model/{id}/fields results into the existing readout panel ─
-function _showModelCFDResults(data) {
+function _showModelCFDResults(data, accuracy) {
   document.getElementById('cfdProgress').style.display = 'none';
   document.getElementById('cfdResults').style.display  = '';
-  document.getElementById('cfdResultSrc').textContent  = data.source || 'OpenFOAM (model)';
+  const srcEl = document.getElementById('cfdResultSrc');
+  if (srcEl) srcEl.textContent = data.source || 'OpenFOAM (model)';
 
-  const dP    = data.dP_Pa ?? 0;
-  const dPkPa = dP / 1000;
-  const Q     = data.Q_m3s ?? 0;
-  const Qh    = Q * 3600;
-  const Pow   = data.power_W ?? 0;
+  const dP     = data.dP_Pa ?? 0;
+  const dPkPa  = dP / 1000;
+  const Q      = data.Q_m3s ?? 0;
+  const Qh     = Q * 3600;
+  const Pow    = data.power_W ?? 0;
+  const Torque = data.torque_Nm;
+  const Re     = data.Re;
 
   document.getElementById('cfdDP').textContent  = dPkPa.toFixed(2) + ' kPa (' + Math.round(dP) + ' Pa)';
   document.getElementById('cfdQ').textContent   = Q.toFixed(4) + ' m³/s (' + Qh.toFixed(1) + ' m³/h)';
   document.getElementById('cfdPow').textContent = (Pow / 1000).toFixed(2) + ' kW';
+
+  const torqueEl = document.getElementById('cfdTorque');
+  if (torqueEl) torqueEl.textContent = (Torque ?? 0).toFixed(3) + ' N·m';
+
+  const reEl = document.getElementById('cfdRe');
+  if (reEl) reEl.textContent = Re != null ? Math.round(Re).toLocaleString() : '—';
+
+  const badge = document.getElementById('cfdAccBadge');
+  if (badge) badge.style.display = accuracy === 'reduced' ? 'inline-block' : 'none';
 }
 
 // ── Render results into panel ──────────────────────────────────────────────
